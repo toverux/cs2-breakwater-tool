@@ -14,7 +14,7 @@ The `cs2-modding` skill's game cycle holds the framework's traps, a success repo
 1. Deploy a Debug build of the current sources, the only build carrying the scenarios: `stop` the game when it runs, then `mise build`.
 2. Call the `cs2-dev` `test` tool with `mod` set to `BreakwaterTool` and `sources` to this repository's `BreakwaterTool` folder, as an absolute path. Its default `category` is the mod's.
 
-`keepOpen` leaves the game running after the run, for a look with the unity eval or at what the scenario left.
+`keepOpen` leaves the game running after the run, for a look with the unity eval or at what the scenario left: the run's last scenario leaves its map or city loaded, while each earlier one returns to the main menu for the next.
 
 Two other ways start a scenario in a game already running a Debug build:
 
@@ -32,8 +32,9 @@ Copy the shape of [`ProvingGroundScenario`](../../../BreakwaterTool/Scenarios/Pr
   The framework takes one `[TestPrepare]` method per scenario, and `ModTestScenario` holds it: what a test needs first goes at the start of the test.
 - Start a new city with `await this.StartNewCity(ModTestScenario.Archipelago, <city name>)`, which sets what a new city reads at creation, its starting year among them (the current one unless passed), and returns once the load has ended. Archipelago is in the base game; no save ships with the mod.
 - **Start every other load from the game loop**, as `StartNewCity` does: `await this.WaitFrames(2)` before `GameManager.instance.Load`. A load started from the scenario's caller, the unity eval for one, holds the main thread the load needs, and the game must be killed.
-- Put back in `OnCleanup` whatever the scenario changed that outlives it (a setting, a saved value, the Continue a save moves), then return `base.OnCleanup()`, which returns to the main menu.
+- Put back in `OnCleanup` whatever the scenario changed that outlives it (a setting, a saved value, the Continue a save moves), then return `base.OnCleanup()`, which returns to the main menu unless the run ends on this scenario.
   A throw in `OnCleanup` goes unobserved and can kill the game.
+- A scenario that moves the camera awaits `this.CameraOnAim(<what it aims at>)` before it shoots or clicks: after its controller moves, the camera can stay where it stood for a hundred frames and more.
 - [`ModTestScenario`](../../../BreakwaterTool/Scenarios/ModTestScenario.cs) dismisses in its constructor the errors pending from before the scenario, which would abort it, and logs how many; an error of the mod's among them still fails the `test` run.
 - Report each check with `this.Check(<passed>, <what was read>)`, which logs a `[PASSED]` or `[FAILED]` line, and end each test on `this.Finish()`, which fails it when one of its checks failed: a run reports every check and not only the first.
 - Keep a check's expected values in the mod's code, beside the logic, when an off-engine test can check them too: one table that the off-engine tests and the scenario both read.
@@ -41,7 +42,7 @@ Copy the shape of [`ProvingGroundScenario`](../../../BreakwaterTool/Scenarios/Pr
 
 ## The category
 
-Every scenario carries `ScenarioRegistry.ScenarioCategory`, `1 << 20`, the `test` tool's default `category`: a bit no category of the game's uses, so the run leaves out the game's scenarios and other mods' `Category.QA` ones.
+The default run's scenarios carry `ScenarioRegistry.ScenarioCategory`, `1 << 20`, the `test` tool's default `category`: a bit no category of the game's uses, so the run leaves out the game's scenarios and other mods' `Category.QA` ones. The judging round and the lay's timing (`LayoutCostScenario`) carry bits of their own in `ScenarioRegistry`, and a `category` summing bits runs them all in one boot.
 On a change of that bit, pass the new number as `category`.
 
 ## Looking by eye

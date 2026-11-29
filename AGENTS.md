@@ -9,11 +9,12 @@ A mod has two halves talking over cohtml bindings: the C# logic in `BreakwaterTo
 
 ## Standing goals
 
-Three bars every change is held to, in a review as much as in the work:
+Four bars every change is held to, in a review as much as in the work:
 
 - **Exemplary UI/UX**: the tool and its panel read as part of the game; drawing, picking and editing work the way the game's own tools do, every panel element is reachable and operable from the keyboard, and all of it is intuitive: nothing a player has to learn. When a change can be verified by driving the running UI, it is.
 - **Exemplary performance**: a gesture never hitches, a breakwater is laid again as the player lets go, and the tool and its stones cost nothing idle. Measure in the running game before claiming a cost, and resolve a reflection lookup once, at load, never per call.
 - **Exemplary robustness**: Anarchy is foreign code, and the stones depend on it. A bridge that is missing or has changed, a stone it skips, or a call that throws is isolated and logged once with Anarchy's version; the tool then lays nothing rather than unprotected stones, and the rest keeps working. Anarchy and the game update under the mod.
+- **Exemplary code shape**: the code reads as if built for each change from the start. What is in the way is rewritten or removed, never wrapped, and a compatibility path stays only where a released save or the public API obliges it.
 
 ## Tech stack
 
@@ -62,7 +63,7 @@ TypeScript, one root `tsconfig.json` covering `BreakwaterTool/UI` and `scripts`:
 
 ## Commands
 
-- `mise build`: Build and deploy the whole mod, C# and UI both (the csproj runs `build:ui` itself). The game must be closed, since it holds the deployed assembly open. Anything outside `UI/src` needs this, locale files included.
+- `mise build`: Build and deploy the whole mod, C# and UI both (the csproj runs `build:ui` itself). The game must be closed, since it holds the deployed assembly open. Anything outside `UI/src` needs this, locale files included. A compile check with the game open (`dotnet build -t:Compile`) writes `obj/Debug/net48/BreakwaterTool.dll` without the embedded ground patches, which the next incremental `mise build` deploys ("The patch <site> is not a resource of the assembly"): delete that DLL after.
 - `mise build:ui`: Build the UI alone and deploy it to the game's Mods folder. This is the one to run while iterating with the game open: reload the UI afterwards and the change is live.
 - `mise build:css-types`: Regenerate the gitignored `*.module.scss.d.ts` files. `mise check` and `mise fix` run this automatically.
 - `mise check:agents`: Verify type checking, linting, and formatting read-only, with optimized output. Writes nothing.

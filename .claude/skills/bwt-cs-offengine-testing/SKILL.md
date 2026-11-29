@@ -81,4 +81,4 @@ CoreCLR computes in single precision throughout, so the float32 pass is Burst's 
 
 CoreCLR is not the game's Mono: string formatting, culture-aware comparison, hash codes, code pages and a few type layouts differ.
 When a result goes through any of those (text a player sees, a sort, a persisted value, a dictionary's order), read [runtime-differences.md](runtime-differences.md) and check that result in game.
-To time managed code, or compare two versions' speed, follow [mono-timing.md](mono-timing.md): a timing taken in the tests says nothing of the game.
+A timing taken in the tests says nothing of the game: the layout runs as Burst jobs there, timed in the game by `LayoutCostScenario` under its own category (the `bwt-game-testing` skill), and the game's Mono, unlike CoreCLR, never recompiles hot managed code from a profile.
