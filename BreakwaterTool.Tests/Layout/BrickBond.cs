@@ -164,7 +164,8 @@ internal static class BrickBond {
               math.normalizesafe(outline[(edge + 1) % outline.Count] - outline[edge]),
               math.normalizesafe(along)
             )
-          ) <= Outline.SquareCosine
+          ) <=
+          Outline.SquareCosine
         );
   }
 

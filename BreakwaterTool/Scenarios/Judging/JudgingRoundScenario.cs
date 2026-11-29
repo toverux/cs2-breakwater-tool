@@ -6,7 +6,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using BreakwaterTool.Breakwaters;
 using Colossal.TestFramework;
-using Game.Rendering;
 using JetBrains.Annotations;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Serialization;
