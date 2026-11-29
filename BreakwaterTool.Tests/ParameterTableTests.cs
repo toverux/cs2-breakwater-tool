@@ -23,7 +23,9 @@ public sealed class ParameterTableTests {
     UnderLayerDepth = 0.53f,
     Tumble = 0.11f,
     ToeShare = 0.33f,
-    LevelHeight = 3.1f
+    LevelHeight = 3.1f,
+    ToeCarry = 41f,
+    HasFlushEnds = false
   };
 
   [Fact]
@@ -46,7 +48,9 @@ public sealed class ParameterTableTests {
         "UnderLayerDepth",
         "Tumble",
         "ToeShare",
-        "LevelHeight"
+        "LevelHeight",
+        "ToeCarry",
+        "HasFlushEnds"
       ],
       ParameterTable.Names
     );

@@ -1,5 +1,5 @@
-using System.Collections.Generic;
-using System.Linq;
+using System;
+using Unity.Collections;
 using Unity.Mathematics;
 
 namespace BreakwaterTool.Layout;
@@ -8,11 +8,7 @@ namespace BreakwaterTool.Layout;
 /// The places of a layer: the ones taken, the ones refused for standing too near them, and the
 /// corners of its rows.
 /// </summary>
-/// <param name="gap">The most that two places may have to be apart.</param>
-/// <param name="room">
-/// The most room between the places of an even bond: how far from them its barest spot is.
-/// </param>
-internal sealed class PlaceGrid(float gap, float room) {
+internal struct PlaceGrid : IDisposable {
   /// <summary>
   /// The room that makes a spot a hole, in rooms of the even bond: enough over it that a row a
   /// little off the bond holds none.
@@ -35,26 +31,51 @@ internal sealed class PlaceGrid(float gap, float room) {
   /// </summary>
   private const float GoldenAngle = 2.3999632f;
 
-  /// <summary>
-  /// The spots weighed, from the place watched, in rooms: a spiral that fills a circle of one.
-  /// </summary>
-  // [PERF] Placed once, in place of round each place watched.
-  private static readonly float2[] Spots = [
-    .. Enumerable.Range(0, PlaceGrid.SpotCount)
-      .Select(static i => {
-          math.sincos(i * PlaceGrid.GoldenAngle, out var sin, out var cos);
+  // The spots weighed, from the place watched, in rooms: a spiral that fills a circle of one.
+  // [PERF] Placed once a layout, in place of round each place watched.
+  private readonly NativeArray<float2> spots;
 
-          return math.sqrt((i + 0.5f) / PlaceGrid.SpotCount) * new float2(cos, sin);
-        }
-      )
-  ];
+  private SpatialIndex taken;
 
-  private readonly SpatialIndex taken = new(gap);
+  // [PERF] Its own index for the holes, which reaches farther, in place of a far reach for every
+  // place taken.
+  private SpatialIndex sight;
 
   // Where holes are looked for: round the refused places and the corners of the rows.
-  private readonly List<RowPlace> watched = [];
+  private NativeList<RowPlace> watched;
 
-  private readonly List<float2> near = [];
+  private NativeList<float2> near;
+
+  // The most room between the places of an even bond: how far from them its barest spot is.
+  private float room;
+
+  internal PlaceGrid(Allocator allocator) {
+    this.spots = new NativeArray<float2>(PlaceGrid.SpotCount, allocator);
+    this.taken = new SpatialIndex(allocator);
+    this.sight = new SpatialIndex(allocator);
+    this.watched = new NativeList<RowPlace>(allocator);
+    this.near = new NativeList<float2>(allocator);
+    this.room = 0f;
+
+    for (var i = 0; i < PlaceGrid.SpotCount; i++) {
+      math.sincos(i * PlaceGrid.GoldenAngle, out var sin, out var cos);
+
+      this.spots[i] = math.sqrt((i + 0.5f) / PlaceGrid.SpotCount) * new float2(cos, sin);
+    }
+  }
+
+  /// <summary>
+  /// Empties the grid for a layer.
+  /// </summary>
+  /// <param name="gap">The most that two places may have to be apart.</param>
+  /// <param name="room">
+  /// The most room between the places of an even bond: how far from them its barest spot is.
+  /// </param>
+  internal void Clear(float gap, float room) {
+    this.taken.Clear(gap);
+    this.watched.Clear();
+    this.room = room;
+  }
 
   /// <summary>
   /// Takes a place, unless one already taken is nearer than a distance, a gap at most, which leaves
@@ -81,32 +102,31 @@ internal sealed class PlaceGrid(float gap, float room) {
   internal void Watch(RowPlace corner) => this.watched.Add(corner);
 
   /// <summary>
-  /// Takes the roomiest spot round each refused place and corner that is a hole: rows that meet at
-  /// an angle leave one beside the places they lose.
+  /// Puts into a list the roomiest spot round each refused place and corner that is a hole: rows
+  /// that meet at an angle leave one beside the places they lose.
   /// </summary>
-  internal List<RowPlace> TakeHoles(ToeField field) {
-    var holes = new List<RowPlace>();
+  internal void TakeHoles(Outline outline, NativeList<RowPlace> holes) {
+    holes.Clear();
 
-    if (this.watched.Count == 0) {
-      return holes;
+    if (this.watched.Length == 0) {
+      return;
     }
 
-    // [PERF] Its own index, which reaches farther, in place of a far reach for every place taken.
-    var index = new SpatialIndex(PlaceGrid.Sight * room);
+    this.sight.Clear(PlaceGrid.Sight * this.room);
 
     foreach (var point in this.taken.Points) {
-      index.Add(point);
+      this.sight.Add(point);
     }
 
     foreach (var place in this.watched) {
       // [PERF] Read once for all the spots round the place, in place of once a spot.
-      index.Near(place.Position, this.near);
+      this.sight.Near(place.Position, this.near);
 
-      if (this.HoleBy(place.Position, field) is not {} hole) {
+      if (!this.TryHoleBy(place.Position, outline, out var hole)) {
         continue;
       }
 
-      index.Add(hole);
+      this.sight.Add(hole);
 
       holes.Add(
         place with {
@@ -114,46 +134,48 @@ internal sealed class PlaceGrid(float gap, float room) {
         }
       );
     }
+  }
 
-    return holes;
+  public void Dispose() {
+    this.spots.Dispose();
+    this.taken.Dispose();
+    this.sight.Dispose();
+    this.watched.Dispose();
+    this.near.Dispose();
   }
 
   /// <summary>
-  /// The hole with the most room within a room of a point, in the outline, from the places read
-  /// round it.
+  /// Finds the hole with the most room within a room of a point, in the outline, from the places
+  /// read round it.
   /// </summary>
-  private float2? HoleBy(float2 point, ToeField field) {
-    float2? hole = null;
-    var most = PlaceGrid.Hole * PlaceGrid.Hole * room * room;
+  private readonly bool TryHoleBy(float2 point, Outline outline, out float2 hole) {
+    var isFound = false;
+    var most = PlaceGrid.Hole * PlaceGrid.Hole * this.room * this.room;
 
-    foreach (var offset in PlaceGrid.Spots) {
-      var spot = point + (room * offset);
+    hole = point;
+
+    foreach (var offset in this.spots) {
+      var spot = point + (this.room * offset);
       var spotRoom = this.SquaredRoom(spot);
 
-      if (spotRoom > most && field.Contains(spot)) {
+      if (spotRoom > most && outline.Contains(spot)) {
         hole = spot;
         most = spotRoom;
+        isFound = true;
       }
     }
 
-    return hole;
+    return isFound;
   }
 
   /// <summary>
   /// How far from a point the nearest of the places read is, squared.
   /// </summary>
-  private float SquaredRoom(float2 point) {
+  private readonly float SquaredRoom(float2 point) {
     var nearest = float.PositiveInfinity;
 
-    // [PERF] Spelled out and squared, in place of math.distance, a call Mono does not inline.
     foreach (var place in this.near) {
-      var offsetX = place.x - point.x;
-      var offsetZ = place.y - point.y;
-      var squared = (offsetX * offsetX) + (offsetZ * offsetZ);
-
-      if (squared < nearest) {
-        nearest = squared;
-      }
+      nearest = math.min(nearest, math.distancesq(place, point));
     }
 
     return nearest;

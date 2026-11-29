@@ -78,25 +78,22 @@ internal sealed class Album {
   }
 
   /// <summary>
-  /// The sea's depth at a point, as the game's systems read it.
+  /// Aims the camera down at a point of the ground from its sea side, from a distance and at a
+  /// pitch, in degrees under the horizon.
   /// </summary>
-  internal static float SeaDepth(World world, float2 at) {
-    var surface = world.GetExistingSystemManaged<WaterSystem>().GetSurfaceData(out var deps);
+  internal static void AimAt(World world, float2 at, float zoom, float pitch) {
+    var camera = world.GetExistingSystemManaged<CameraUpdateSystem>().activeCameraController;
 
-    deps.Complete();
-
-    return WaterUtils.SampleDepth(ref surface, new float3(at.x, 0f, at.y));
+    camera.pivot = new Vector3(at.x, Terraform.Height(world, at) + 2f, at.y);
+    camera.zoom = zoom;
+    camera.rotation = new Vector3(pitch, 0f, 0f);
   }
 
   /// <summary>
-  /// Shoots what the camera sees, without the game's UI, into the album beside the site's picture.
+  /// What the camera sees, without the game's UI, as a function of the image reads it.
   /// </summary>
-  internal void Shoot(ProvingSite site) {
-    var target = ScreenCaptureHelper.CreateRenderTarget(
-      $"{nameof(Album)}-{site.Name}",
-      Album.Width,
-      Album.Height
-    );
+  internal static T Capture<T>(Func<Texture2D, T> read) {
+    var target = ScreenCaptureHelper.CreateRenderTarget(nameof(Album), Album.Width, Album.Height);
 
     ScreenCaptureHelper.CaptureScreenshot(
       Camera.main,
@@ -114,11 +111,34 @@ internal sealed class Album {
     image.Apply();
     RenderTexture.active = active;
 
-    File.WriteAllBytes(Path.Combine(this.Folder, $"{site.Name}.png"), image.EncodeToPNG());
+    var result = read(image);
 
     Object.Destroy(image);
     target.Release();
     Object.Destroy(target);
+
+    return result;
+  }
+
+  /// <summary>
+  /// The sea's depth at a point, as the game's systems read it.
+  /// </summary>
+  internal static float SeaDepth(World world, float2 at) {
+    var surface = world.GetExistingSystemManaged<WaterSystem>().GetSurfaceData(out var deps);
+
+    deps.Complete();
+
+    return WaterUtils.SampleDepth(ref surface, new float3(at.x, 0f, at.y));
+  }
+
+  /// <summary>
+  /// Shoots what the camera sees, without the game's UI, into the album beside the site's picture.
+  /// </summary>
+  internal void Shoot(ProvingSite site) {
+    File.WriteAllBytes(
+      Path.Combine(this.Folder, $"{site.Name}.png"),
+      Album.Capture(static image => image.EncodeToPNG())
+    );
 
     this.page.Append(
       $"<section><div><h2>{site.Name}</h2><p>{WebUtility.HtmlEncode(site.Shows)}</p></div>" +

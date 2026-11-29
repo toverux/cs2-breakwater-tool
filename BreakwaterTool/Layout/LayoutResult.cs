@@ -64,7 +64,7 @@ internal sealed class LayoutResult {
   internal int Rows { get; init; }
 
   /// <summary>
-  /// The cells of the distance field the rows climb, at most <see cref="ToeField.Cap"/>.
+  /// The cells of the distance field the rows climb, at most <see cref="FieldGrid.Cap"/>.
   /// </summary>
   internal int FieldCells { get; init; }
 

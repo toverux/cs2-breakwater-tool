@@ -107,6 +107,21 @@ public sealed record BreakwaterParameters {
   public float LevelHeight { get; init; } = 2f;
 
   /// <summary>
+  /// The largest turn, in degrees, at which an edge off the toe chosen by height carries on a toe
+  /// run it meets, and joins the toe, up to 180; 0 joins none, and the rows then wrap round the
+  /// toe's ends.
+  /// </summary>
+  public float ToeCarry { get; init; } = 30f;
+
+  /// <summary>
+  /// Whether each row that ends square on an edge off the toe ends on a stone flush with it, the
+  /// bond eased to it over the stones nearest the end; the row above bonds to where those stones
+  /// stood before the easing, so that it never compounds up the rows. Rows closer than half a stone
+  /// spacing keep their bond to the end.
+  /// </summary>
+  public bool HasFlushEnds { get; init; } = true;
+
+  /// <summary>
   /// The fraction of a footprint between two stones' centres along a row, from
   /// <see cref="Density"/> and <see cref="RowRatio"/>.
   /// </summary>
@@ -146,7 +161,8 @@ public sealed record BreakwaterParameters {
       (nameof(this.UnderLayerDepth), this.UnderLayerDepth, 0f, 1f),
       (nameof(this.Tumble), this.Tumble, 0f, 1f),
       (nameof(this.ToeShare), this.ToeShare, 0f, 1f),
-      (nameof(this.LevelHeight), this.LevelHeight, 0f, 1000f)
+      (nameof(this.LevelHeight), this.LevelHeight, 0f, 1000f),
+      (nameof(this.ToeCarry), this.ToeCarry, 0f, 180f)
     ];
 
     return floats

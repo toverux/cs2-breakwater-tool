@@ -61,6 +61,9 @@ internal static class BrickBond {
   /// Each stone with a stone of its own side's row below on each side, and how far off the bond it
   /// is. Near a fold, a stone closes the rows of each side it meets, so it is off the bond only
   /// when it is off every one of them.
+  /// Where the rows end flush, a stone near an edge off the toe that its row crosses at more than
+  /// 60 degrees counts as in the bond: the flush eases the bond there on purpose, and the row above
+  /// bonds to where the eased stones stood before.
   /// </summary>
   internal static IEnumerable<JudgedStone> Judge(
     IReadOnlyList<float2> outline,
@@ -82,6 +85,11 @@ internal static class BrickBond {
     // As far as two stones of the row below may stand from the one between them.
     var reach = math.length(new float2(result.StoneSpacing, result.RowSpacing));
 
+    var eased = parameters.HasFlushEnds &&
+      BreakwaterLayout.CanFlush(new float2(result.StoneSpacing, result.RowSpacing))
+        ? (RowSampler.Ease + 1) * result.StoneSpacing
+        : 0f;
+
     for (var stone = 0; stone < centres.Length; stone++) {
       var distances = ways[stone].Select(static way => math.length(way.Uphill)).ToArray();
       var own = Array.IndexOf(distances, distances.Min());
@@ -96,6 +104,12 @@ internal static class BrickBond {
           Off(stone, side) is {} other) {
           off = math.min(off, other);
         }
+      }
+
+      var way = ways[stone][own].Uphill;
+
+      if (IsNearSquareEnd(centres[stone], new float2(-way.y, way.x))) {
+        off = 0f;
       }
 
       yield return new JudgedStone(centres[stone], off, ways[stone][own].IsAtVertex);
@@ -137,6 +151,21 @@ internal static class BrickBond {
 
       return math.abs(off) / result.StoneSpacing;
     }
+
+    // Whether a stone stands within the eased reach of an edge off the toe that its row, along a
+    // direction, crosses at more than 60 degrees, where the row ends flush.
+    bool IsNearSquareEnd(float2 centre, float2 along) =>
+      Enumerable.Range(0, outline.Count)
+        .Any(edge =>
+          !result.ToeEdges[edge] &&
+          math.length(BrickBond.FromEdge(centre, outline, edge).Uphill) < eased &&
+          math.abs(
+            math.dot(
+              math.normalizesafe(outline[(edge + 1) % outline.Count] - outline[edge]),
+              math.normalizesafe(along)
+            )
+          ) <= Outline.SquareCosine
+        );
   }
 
   private static float Share(IEnumerable<JudgedStone> judged) {

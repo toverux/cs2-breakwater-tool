@@ -2,15 +2,20 @@ using System;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using BreakwaterTool.Reflection;
 using Colossal;
 using Colossal.Reflection;
 using Colossal.Serialization.Entities;
 using Colossal.TestFramework;
 using Game;
 using Game.City;
+using Game.Rendering;
 using Game.SceneFlow;
 using Game.Simulation;
 using JetBrains.Annotations;
+using Unity.Mathematics;
+using Camera = UnityEngine.Camera;
+using Vector3 = UnityEngine.Vector3;
 
 namespace BreakwaterTool.Scenarios;
 
@@ -31,14 +36,30 @@ internal abstract class ModTestScenario : TestScenario {
   /// </summary>
   protected static readonly Hash128 Archipelago = Hash128.Parse("bf8036b291428535b986c757fda3e627");
 
+  /// <summary>
+  /// The most frames <see cref="CameraOnAim"/> waits for the camera to look at its aim.
+  /// </summary>
+  private const int MostAimFrames = 600;
+
+  /// <summary>
+  /// How far off the frame's vertical middle line an aimed point may show, as a share of the
+  /// frame's width, and how much nearer than its zoom the camera may stand, as a share of the zoom.
+  /// The game lifts the camera straight up off the ground or water, which moves the point down the
+  /// frame and farther away, never sideways.
+  /// </summary>
+  private const float AimTolerance = 0.01f;
+
+  /// <summary>
+  /// How much farther than its zoom the lifted camera may stand from the aimed point, as a share of
+  /// the zoom: a camera left where it stood is off by its whole move.
+  /// </summary>
+  private const float MostLift = 0.5f;
+
   // The tests in the order the runner runs them, for the progress overlay.
   private readonly string[] tests;
 
   // Shown from the first test on, not from the constructor, which may run without a run.
   private ProgressOverlay? overlay;
-
-  // Counted by Check, reset before each test by ResetChecks.
-  private int failedChecks;
 
   // The test running, from 1, moved on by ResetChecks.
   private int testIndex;
@@ -62,12 +83,19 @@ internal abstract class ModTestScenario : TestScenario {
   }
 
   /// <summary>
-  /// Returns to the main menu after a scenario that loaded a city or a map.
+  /// How many checks the running test failed so far, counted by Check and reset before each test by
+  /// ResetChecks.
+  /// </summary>
+  protected int FailedChecks { get; private set; }
+
+  /// <summary>
+  /// Returns to the main menu after a scenario that loaded a city or a map, for the next scenario
+  /// to start from; the run's last scenario leaves its scene, to look at once the run ends.
   /// </summary>
   protected override async Task OnCleanup() {
     this.overlay?.End();
 
-    if (GameManager.instance.gameMode.IsGameOrEditor()) {
+    if (GameManager.instance.gameMode.IsGameOrEditor() && this.IsFollowed()) {
       await GameManager.instance.MainMenu();
     }
   }
@@ -104,6 +132,31 @@ internal abstract class ModTestScenario : TestScenario {
   }
 
   /// <summary>
+  /// Waits until the camera looks at the point its controller was just aimed at, and checks that it
+  /// did, in a check named after <paramref name="aim"/>, where it took more than a frame.
+  /// After its controller moves, the camera can stay where it stood, still, for a hundred frames
+  /// and more: what it shows or projects meanwhile is of the old aim.
+  /// </summary>
+  protected async Task CameraOnAim(string aim) {
+    var camera = this.World.GetExistingSystemManaged<CameraUpdateSystem>().activeCameraController;
+    var pivot = camera.pivot;
+
+    for (var frames = 1; frames <= ModTestScenario.MostAimFrames; frames++) {
+      await this.WaitFrames(1);
+
+      if (ModTestScenario.Sees(camera, pivot)) {
+        if (frames > 1) {
+          this.Check(true, $"The camera looked at {aim} after {frames} frames.");
+        }
+
+        return;
+      }
+    }
+
+    this.Check(false, $"The camera looked at {aim} in {ModTestScenario.MostAimFrames} frames.");
+  }
+
+  /// <summary>
   /// Runs before each test, so that each test counts its own failed checks.
   /// The runner takes one <see cref="TestPrepareAttribute"/> method per scenario, and fails a
   /// scenario that declares a second: what a test needs first goes at the start of the test.
@@ -111,7 +164,7 @@ internal abstract class ModTestScenario : TestScenario {
   [TestPrepare]
   [UsedImplicitly]
   protected void ResetChecks() {
-    this.failedChecks = 0;
+    this.FailedChecks = 0;
     this.testIndex++;
 
     if (this.overlay is null) {
@@ -139,7 +192,7 @@ internal abstract class ModTestScenario : TestScenario {
     TestScenario.log.Info($"  [{(passed ? "PASSED" : "FAILED")}] {text}");
     this.overlay?.Report(passed, text);
 
-    this.failedChecks += passed ? 0 : 1;
+    this.FailedChecks += passed ? 0 : 1;
   }
 
   /// <summary>
@@ -147,11 +200,42 @@ internal abstract class ModTestScenario : TestScenario {
   /// The runner awaits a test returning a task, and reports the exception the task holds.
   /// </summary>
   protected Task Finish() =>
-    this.failedChecks is 0
+    this.FailedChecks is 0
       ? Task.CompletedTask
       : Task.FromException(
-        new TestScenarioException($"{this.failedChecks} checks failed, see the lines above.")
+        new TestScenarioException($"{this.FailedChecks} checks failed, see the lines above.")
       );
+
+  /// <summary>
+  /// Whether the run goes on to another scenario after this one: the runner runs, in the order of
+  /// its list, each scenario but the Debug ones whose category its filter holds, and none without a
+  /// filter.
+  /// </summary>
+  private bool IsFollowed() {
+    var filter = AutomationClientSystemAccessor.CategoryFilter;
+    var type = this.GetType();
+
+    return filter is not Category.None &&
+      TestScenarioSystem.instance.scenarios.Values
+        .SkipWhile(scenario => scenario.test != type)
+        .Skip(1)
+        .Any(scenario =>
+          scenario.category is not Category.Debug &&
+          (scenario.category & filter) == scenario.category
+        );
+  }
+
+  /// <summary>
+  /// Whether the camera looks at a point from its controller's distance, as the game lifts it.
+  /// </summary>
+  private static bool Sees(IGameCameraController camera, Vector3 point) {
+    var seen = Camera.main.WorldToViewportPoint(point);
+
+    return math.abs(seen.x - 0.5f) <= ModTestScenario.AimTolerance &&
+      seen.y is >= 0f and <= 0.5f + ModTestScenario.AimTolerance &&
+      seen.z / camera.zoom is >= 1f - ModTestScenario.AimTolerance and
+        <= 1f + ModTestScenario.MostLift;
+  }
 
   /// <summary>
   /// A test's name in words: <c>Sites_LayAsTheirLayout</c> reads "Sites: lay as their layout".

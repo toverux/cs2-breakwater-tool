@@ -57,17 +57,20 @@ internal static class GroundCheck {
     var inside = false;
 
     for (int i = 0, j = polygon.Count - 1; i < polygon.Count; j = i++) {
-      var a = polygon[i];
-      var b = polygon[j];
-
-      if ((a.y > point.y) != (b.y > point.y) &&
-        point.x < a.x + ((point.y - a.y) * (b.x - a.x) / (b.y - a.y))) {
+      if (GroundCheck.Crosses(polygon[i], polygon[j], point)) {
         inside = !inside;
       }
     }
 
     return inside;
   }
+
+  /// <summary>
+  /// Whether an edge crosses the ray from a point toward +x, which the even-odd rule counts.
+  /// </summary>
+  internal static bool Crosses(float2 a, float2 b, float2 point) =>
+    (a.y > point.y) != (b.y > point.y) &&
+    point.x < a.x + ((point.y - a.y) * (b.x - a.x) / (b.y - a.y));
 
   /// <summary>
   /// The outline's vertices, and the points of a grid over its bounds that fall inside it.

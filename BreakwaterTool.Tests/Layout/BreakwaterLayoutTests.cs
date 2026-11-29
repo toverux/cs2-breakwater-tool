@@ -70,9 +70,11 @@ public sealed class BreakwaterLayoutTests {
 
   [Fact]
   public void Lay_Revetment_BondsEachRowWithTheOneBelow() {
+    // The bond alone: flush ends ease it at the sides.
     var result = BreakwaterLayoutTests.LayRevetment(
       BreakwaterParameters.Default with {
-        Irregularity = 0f
+        Irregularity = 0f,
+        HasFlushEnds = false
       }
     );
 
@@ -218,6 +220,41 @@ public sealed class BreakwaterLayoutTests {
         Assert.Equal(LayoutVerdict.Laid, result.Verdict);
         Assert.Null(LayoutInvariants.Breach(outline, result, stones, parameters));
       }
+    );
+  }
+
+  [Fact]
+  public void Judge_CrestRow_IsJudgedAgainstTheBond() {
+    // The crest runs along the rows, which no flush eases: its row, put half a stone spacing out of
+    // the bond, is out of it.
+    var laid = BreakwaterLayoutTests.LayRevetment(BreakwaterLayoutTests.Straight);
+    var top = laid.Stones.Max(static stone => stone.Position.z);
+
+    var result = new LayoutResult {
+      Verdict = laid.Verdict,
+      ToeEdges = laid.ToeEdges,
+      StoneSpacing = laid.StoneSpacing,
+      RowSpacing = laid.RowSpacing,
+      Stones = [
+        .. laid.Stones.Select(stone => stone.Position.z > top - (0.5f * laid.RowSpacing)
+          ? stone with {
+            Position = stone.Position + new float3(0.5f * laid.StoneSpacing, 0f, 0f)
+          }
+          : stone
+        )
+      ]
+    };
+
+    var judged = BrickBond.Judge(
+      BreakwaterLayoutTests.Revetment,
+      result,
+      [BreakwaterLayoutTests.Box],
+      BreakwaterLayoutTests.Straight
+    );
+
+    Assert.Contains(
+      judged,
+      stone => stone.Centre is { x: > 10f and < 30f, y: > 8f } && stone.Off > BrickBond.Broken
     );
   }
 

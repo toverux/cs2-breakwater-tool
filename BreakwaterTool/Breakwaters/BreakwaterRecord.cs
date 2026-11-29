@@ -45,6 +45,10 @@ internal struct BreakwaterRecord : IComponentData, ISerializable {
 
   public float levelHeight;
 
+  public float toeCarry;
+
+  public bool hasFlushEnds;
+
   public StoneProtectionKind protection;
 
   /// <summary>
@@ -76,6 +80,8 @@ internal struct BreakwaterRecord : IComponentData, ISerializable {
     this.tumble = parameters.Tumble;
     this.toeShare = parameters.ToeShare;
     this.levelHeight = parameters.LevelHeight;
+    this.toeCarry = parameters.ToeCarry;
+    this.hasFlushEnds = parameters.HasFlushEnds;
     this.protection = state.Protection;
     this.isToeByHand = state.Toe is not null;
     this.groundHash = state.GroundHash;
@@ -98,7 +104,9 @@ internal struct BreakwaterRecord : IComponentData, ISerializable {
       UnderLayerDepth = this.underLayerDepth,
       Tumble = this.tumble,
       ToeShare = this.toeShare,
-      LevelHeight = this.levelHeight
+      LevelHeight = this.levelHeight,
+      ToeCarry = this.toeCarry,
+      HasFlushEnds = this.hasFlushEnds
     };
 
   public readonly void Serialize<TWriter>(TWriter writer) where TWriter : IWriter {
@@ -119,6 +127,8 @@ internal struct BreakwaterRecord : IComponentData, ISerializable {
     writer.Write(this.tumble);
     writer.Write(this.toeShare);
     writer.Write(this.levelHeight);
+    writer.Write(this.toeCarry);
+    writer.Write(this.hasFlushEnds);
     writer.Write((byte) this.protection);
     writer.Write(this.isToeByHand);
     writer.Write(this.groundHash);
@@ -143,6 +153,8 @@ internal struct BreakwaterRecord : IComponentData, ISerializable {
     reader.Read(out this.tumble);
     reader.Read(out this.toeShare);
     reader.Read(out this.levelHeight);
+    reader.Read(out this.toeCarry);
+    reader.Read(out this.hasFlushEnds);
     reader.Read(out byte protectionByte);
     reader.Read(out this.isToeByHand);
     reader.Read(out this.groundHash);

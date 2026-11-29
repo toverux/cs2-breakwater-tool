@@ -33,6 +33,14 @@ public sealed class LayoutParameterTests {
     new(0f, 0f), new(50f, 0f), new(50f, 10f), new(50f, 20f), new(0f, 20f)
   ];
 
+  /// <summary>
+  /// A toe run at z = 0 that bends up in two edges, 11.3 degrees off it then 10.5 more, before a
+  /// side 68 degrees further, the crest, and a side square to the toe.
+  /// </summary>
+  private static readonly float2[] Bent = [
+    new(0f, 0f), new(40f, 0f), new(60f, 4f), new(80f, 12f), new(80f, 20f), new(0f, 20f)
+  ];
+
   private static readonly FixtureHost Slope = new(static xz => 0.5f * xz.y);
 
   /// <summary>
@@ -104,6 +112,12 @@ public sealed class LayoutParameterTests {
     },
     ["look-level-height"] = BreakwaterParameters.Default with {
       LevelHeight = 20f
+    },
+    ["look-toe-carry"] = BreakwaterParameters.Default with {
+      ToeCarry = 100f
+    },
+    ["look-flush-ends"] = BreakwaterParameters.Default with {
+      HasFlushEnds = false
     }
   };
 
@@ -419,7 +433,8 @@ public sealed class LayoutParameterTests {
       LayoutParameterTests.Stepped,
       LayoutParameterTests.Slope,
       BreakwaterParameters.Default with {
-        ToeShare = share
+        ToeShare = share,
+        ToeCarry = 0f
       }
     );
 
@@ -442,6 +457,176 @@ public sealed class LayoutParameterTests {
     Assert.Equal(
       isLevel ? [true, true, true, true, true] : [true, false, false, false, false],
       edges
+    );
+  }
+
+  [Theory]
+  [InlineData(0f, new[] { true, false, false, false, false, false })]
+  [InlineData(10f, new[] { true, false, false, false, false, false })]
+  // The second bend, 21.8 degrees off the toe run, carries on from the first.
+  [InlineData(12f, new[] { true, true, true, false, false, false })]
+  [InlineData(70f, new[] { true, true, true, true, false, false })]
+  public void ToeEdges_ToeCarry_TakesEachEdgeCarryingOnTheToeByThatTurnOrLess(
+    float carry,
+    bool[] toe
+  ) {
+    var edges = BreakwaterLayout.ToeEdges(
+      LayoutParameterTests.Bent,
+      LayoutParameterTests.Slope,
+      BreakwaterParameters.Default with {
+        ToeShare = 0.05f,
+        ToeCarry = carry
+      }
+    );
+
+    Assert.Equal(toe, edges);
+  }
+
+  [Fact]
+  public void ToeEdges_ToeCarry_CarriesTheLowestCornersToe() {
+    // Falling towards (0, 0), where no whole edge lies in the bottom share of the heights: the toe
+    // is the corner's two edges, and the edge from (27, 0) runs straight on from one of them.
+    float2[] corner = [new(0f, 0f), new(27f, 0f), new(30f, 0f), new(30f, 30f), new(0f, 30f)];
+
+    var edges = BreakwaterLayout.ToeEdges(
+      corner,
+      new FixtureHost(static xz => xz.x + xz.y),
+      BreakwaterParameters.Default
+    );
+
+    Assert.Equal([true, true, false, false, true], edges);
+  }
+
+  [Fact]
+  public void Lay_FlushEnds_EndEachRowOnAStoneFlushWithASquareEnd() {
+    var flush = LayoutParameterTests.Lay(LayoutParameterTests.Straight);
+
+    var plain = LayoutParameterTests.Lay(
+      LayoutParameterTests.Straight with {
+        HasFlushEnds = false
+      }
+    );
+
+    // The revetment's sides, at x = 0 and 40, cross its rows square.
+    var half = 0.5f * flush.StoneSpacing;
+
+    Assert.All(
+      LayoutParameterTests.RowEnds(flush),
+      ends => {
+        Assert.Equal(half, ends.First, 0.01f);
+        Assert.Equal(40f - half, ends.Last, 0.01f);
+      }
+    );
+
+    Assert.Contains(
+      LayoutParameterTests.RowEnds(plain),
+      ends => math.abs(ends.First - half) > 0.1f || math.abs(40f - half - ends.Last) > 0.1f
+    );
+  }
+
+  [Fact]
+  public void Lay_FlushEnds_LeaveAnAslantEndAsTheBondEndsIt() {
+    // Its sides lean in over the toe, so its rows run straight to them and cross them at 40
+    // degrees; past a toe's end, rows curl round it and cross a side through that end square.
+    float2[] leaning = [new(0f, 0f), new(40f, 0f), new(28f, 10f), new(12f, 10f)];
+
+    var flush = LayoutParameterTests.Lay(leaning, LayoutParameterTests.Straight);
+
+    var plain = LayoutParameterTests.Lay(
+      leaning,
+      LayoutParameterTests.Straight with {
+        HasFlushEnds = false
+      }
+    );
+
+    Assert.Equal(plain.Stones, flush.Stones);
+  }
+
+  [Fact]
+  public void Lay_FlushEnds_RowsUnderHalfAStoneSpacingApart_KeepTheirBondToTheEnd() {
+    // The box's rows stand its width over its length, times the row ratio, of a stone spacing
+    // apart.
+    var close = LayoutParameterTests.Straight with {
+      RowRatio = 0.6f
+    };
+
+    var flush = LayoutParameterTests.Lay(close);
+
+    var plain = LayoutParameterTests.Lay(
+      close with {
+        HasFlushEnds = false
+      }
+    );
+
+    Assert.False(BreakwaterLayout.CanFlush(new float2(flush.StoneSpacing, flush.RowSpacing)));
+    Assert.Equal(plain.Stones, flush.Stones);
+  }
+
+  [Fact]
+  public void Lay_FlushEnds_BondEachRowToThePlacesBelowBeforeTheirEasing() {
+    var flush = LayoutParameterTests.Lay(LayoutParameterTests.Straight);
+
+    var plain = LayoutParameterTests.Lay(
+      LayoutParameterTests.Straight with {
+        HasFlushEnds = false
+      }
+    );
+
+    // Bonded to where the eased stones stood before, each row lays its middle as with no flush; a
+    // row bonded to them would ease its own ends further, farther in at every row.
+    var reach = (RowSampler.Ease + 1) * flush.StoneSpacing;
+
+    Assert.Equal(Middle(plain), Middle(flush));
+
+    LaidStone[] Middle(LayoutResult result) => [
+      .. result.Stones.Where(stone =>
+        stone.Position.x > reach && stone.Position.x < 40f - reach
+      )
+    ];
+  }
+
+  [Fact]
+  public void Lay_FlushEnds_OnALineTooShortToEase_KeepEachJointWithinTheBond() {
+    var spacing = LayoutParameterTests.Lay(LayoutParameterTests.Straight).StoneSpacing;
+
+    // Two end stones flush with the sides would leave a joint of 1.4 stone spacings.
+    var width = 2.4f * spacing;
+
+    var result = LayoutParameterTests.Lay(
+      LayoutParameterTests.Strip(width),
+      LayoutParameterTests.Straight
+    );
+
+    Assert.All(
+      LayoutParameterTests.Rows(result),
+      row => {
+        float[] xs = [.. row.Select(static stone => stone.Position.x).Order()];
+
+        Assert.Equal(0.5f * spacing, xs[0], 0.01f);
+        Assert.Equal(width - (0.5f * spacing), xs[^1], 0.01f);
+
+        // The widest joint the bond lets a row stretch to.
+        Assert.All(
+          xs.Zip(xs.Skip(1)),
+          pair => Assert.InRange(pair.Second - pair.First, 0f, (1.125f * spacing) + 0.01f)
+        );
+      }
+    );
+  }
+
+  [Fact]
+  public void Lay_FlushEnds_OnALineForOneStone_StandItInTheMiddle() {
+    var spacing = LayoutParameterTests.Lay(LayoutParameterTests.Straight).StoneSpacing;
+    var width = 1.3f * spacing;
+
+    var result = LayoutParameterTests.Lay(
+      LayoutParameterTests.Strip(width),
+      LayoutParameterTests.Straight
+    );
+
+    Assert.All(
+      LayoutParameterTests.Rows(result),
+      row => Assert.Equal(0.5f * width, Assert.Single(row).Position.x, 0.01f)
     );
   }
 
@@ -579,9 +764,31 @@ public sealed class LayoutParameterTests {
       .OrderBy(static row => row.Key)
   ];
 
+  /// <summary>
+  /// Each row's first and last stone along x.
+  /// </summary>
+  private static (float First, float Last)[] RowEnds(LayoutResult result) => [
+    .. LayoutParameterTests.Rows(result)
+      .Select(static row => (
+          row.Min(static stone => stone.Position.x),
+          row.Max(static stone => stone.Position.x)
+        )
+      )
+  ];
+
+  /// <summary>
+  /// A revetment as high as the fixture's and as wide as given, its sides square to its rows.
+  /// </summary>
+  private static float2[] Strip(float width) => [
+    new(0f, 0f), new(width, 0f), new(width, 10f), new(0f, 10f)
+  ];
+
   private static LayoutResult Lay(BreakwaterParameters parameters) =>
+    LayoutParameterTests.Lay(LayoutParameterTests.Revetment, parameters);
+
+  private static LayoutResult Lay(float2[] outline, BreakwaterParameters parameters) =>
     BreakwaterLayout.Lay(
-      LayoutParameterTests.Revetment,
+      outline,
       [LayoutParameterTests.Box],
       parameters,
       LayoutParameterTests.Slope

@@ -33,7 +33,9 @@ public sealed class SerializedTypesTests {
       UnderLayerDepth = 0.5f,
       Tumble = 0.1f,
       ToeShare = 0.3f,
-      LevelHeight = 3f
+      LevelHeight = 3f,
+      ToeCarry = 45f,
+      HasFlushEnds = false
     };
 
     var state = new BreakwaterState(
@@ -64,6 +66,8 @@ public sealed class SerializedTypesTests {
       typeof(float),
       typeof(float),
       typeof(float),
+      typeof(float),
+      typeof(bool),
       typeof(byte),
       typeof(bool),
       typeof(ulong)

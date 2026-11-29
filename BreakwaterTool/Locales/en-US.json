@@ -107,5 +107,9 @@
   "BreakwaterTool.Tool.PARAMETER[ToeShare]": "Toe Reach",
   "BreakwaterTool.Tool.PARAMETER_DESCRIPTION[ToeShare]": "How high up the outline the toe reaches when the tool picks it: an edge with both ends below that height is toe.",
   "BreakwaterTool.Tool.PARAMETER[LevelHeight]": "Level Ground",
-  "BreakwaterTool.Tool.PARAMETER_DESCRIPTION[LevelHeight]": "An outline whose points all lie within this height of each other is level: every edge is toe, and the stones ring it."
+  "BreakwaterTool.Tool.PARAMETER_DESCRIPTION[LevelHeight]": "An outline whose points all lie within this height of each other is level: every edge is toe, and the stones ring it.",
+  "BreakwaterTool.Tool.PARAMETER[ToeCarry]": "Toe Carry",
+  "BreakwaterTool.Tool.PARAMETER_DESCRIPTION[ToeCarry]": "How far, in degrees, an edge above the toe can turn away from it and still count as toe, so the rows run straight to the outline’s end. At 0, the rows wrap around the end of the toe.",
+  "BreakwaterTool.Tool.PARAMETER[HasFlushEnds]": "Flush Ends",
+  "BreakwaterTool.Tool.PARAMETER_DESCRIPTION[HasFlushEnds]": "A row that meets an edge above the toe at close to a right angle ends on a stone flush with that edge."
 }

@@ -18,7 +18,6 @@ using Game.Common;
 using Game.Objects;
 using Game.Prefabs;
 using Game.SceneFlow;
-using Game.Simulation;
 using Game.Tools;
 using Game.UI;
 using Game.UI.Editor;
@@ -41,7 +40,7 @@ namespace BreakwaterTool.Scenarios;
 /// </summary>
 [TestDescriptor($"{nameof(BreakwaterTool)}: Proving ground", ScenarioRegistry.ScenarioCategory)]
 [UsedImplicitly]
-internal sealed class ProvingGroundScenario : ModTestScenario {
+internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
   /// <summary>
   /// The site laid with the option off, then on, under which the ground is raised.
   /// </summary>
@@ -89,12 +88,6 @@ internal sealed class ProvingGroundScenario : ModTestScenario {
   // Each laid site's breakwater, by the site's name.
   private readonly Dictionary<string, Entity> records = [];
 
-  // Set once the ground is loaded, for the tests after the first.
-  private bool isGroundLoaded;
-
-  // The user's Anarchy editor option, set back at the end; null until the scenario changes it.
-  private bool? userEditorOption;
-
   // The user's last save, the main menu's Continue, which the scenario's own saves take.
   private SaveGameMetadata? userLastSave;
 
@@ -127,18 +120,11 @@ internal sealed class ProvingGroundScenario : ModTestScenario {
     };
 
   protected override Task OnPrepare() {
-    this.userEditorOption = BreakwaterSystem.DebugEditorOption;
     this.userLastSave = GameManager.instance.settings.userState.lastSaveGameMetadata;
-    BreakwaterSystem.DebugEditorOption = false;
 
     // Every editor-option test rests on setting the option: one that cannot be set fails here, by
     // the lookup to change, and not later on hidden stones.
-    if (BreakwaterSystem.DebugEditorOption is not false) {
-      throw new TestScenarioException(
-        "Anarchy's editor option cannot be set off: check the lookup of " +
-        "AnarchyMod.Instance.Settings.PreventOverrideInEditor in AnarchyBridgeLink."
-      );
-    }
+    this.SetEditorOption(false);
 
     ProvingGroundScenario.DeleteSaves();
 
@@ -146,10 +132,6 @@ internal sealed class ProvingGroundScenario : ModTestScenario {
   }
 
   protected override async Task OnCleanup() {
-    if (this.userEditorOption is {} option) {
-      BreakwaterSystem.DebugEditorOption = option;
-    }
-
     var userState = GameManager.instance.settings.userState;
 
     userState.lastSaveGameMetadata = this.userLastSave;
@@ -157,7 +139,8 @@ internal sealed class ProvingGroundScenario : ModTestScenario {
 
     await base.OnCleanup();
 
-    // The saves go once the main menu has let go of the city loaded from them.
+    // The run's last scenario keeps its city open: deleting the save it loaded from is harmless, as
+    // GameManager.Save does to the save it overwrites.
     ProvingGroundScenario.DeleteSaves();
   }
 
@@ -395,7 +378,7 @@ internal sealed class ProvingGroundScenario : ModTestScenario {
   private async Task Sites_LayAsPlanned() {
     await this.EnsureGround();
 
-    BreakwaterSystem.DebugEditorOption = true;
+    this.SetEditorOption(true);
 
     foreach (var (site, index) in ProvingSites.All.Select(static (site, i) => (site, i + 1))) {
       this.Step(site.Name, index, ProvingSites.All.Count);
@@ -426,33 +409,7 @@ internal sealed class ProvingGroundScenario : ModTestScenario {
   [UsedImplicitly]
   private async Task Album_ShowsEachSite() {
     await this.EnsureGround();
-
-    var water = this.World.GetExistingSystemManaged<WaterSystem>();
-    var planetary = this.World.GetExistingSystemManaged<PlanetarySystem>();
-    var (isTimeOverridden, time) = (planetary.overrideTime, planetary.time);
-
-    // The editor's sea level, applied as its water panel applies it, and a morning sun, its
-    // shadows across the rows.
-    water.SeaLevel = (float) ProvingGround.SeaLevel;
-    water.ResetToSealevel();
-    planetary.overrideTime = true;
-    planetary.time = 10f;
-
-    // The sea spreads in from the map's edges over many frames: wait for it out at sea in the map's
-    // middle, the last place it reaches.
-    var openSea = new float2(0f, -1000f);
-
-    await this.WaitFrames(120);
-
-    for (var frame = 0; frame < 2400 && Album.SeaDepth(this.World, openSea) < 5f; frame += 30) {
-      await this.WaitFrames();
-    }
-
-    this.Check(
-      Album.SeaDepth(this.World, openSea) >= 5f,
-      $"The sea fills the map: {Album.SeaDepth(this.World, openSea):F1} m deep out at sea in its " +
-      "middle."
-    );
+    await this.LightTheGround(ProvingGround.SeaLevel);
 
     var album = new Album();
     var sites = ProvingSites.All.Where(static site => site.Verdict is LayoutVerdict.Laid).ToArray();
@@ -461,15 +418,12 @@ internal sealed class ProvingGroundScenario : ModTestScenario {
       this.Step(site.Name, index, sites.Length);
       Album.Aim(this.World, site);
 
-      await this.WaitFrames();
+      await this.CameraOnAim(site.Name);
 
       album.Shoot(site);
     }
 
     var page = album.Close();
-
-    planetary.overrideTime = isTimeOverridden;
-    planetary.time = time;
 
     this.Check(
       sites.All(site => File.Exists(Path.Combine(album.Folder, $"{site.Name}.png"))),
@@ -1208,28 +1162,4 @@ internal sealed class ProvingGroundScenario : ModTestScenario {
     await Task.WhenAny(task, this.WaitFrames(600)) == task
       ? await task
       : throw new TestScenarioException(failure);
-
-  /// <summary>
-  /// Loads a new map in the editor with the proving ground under it, unless an earlier test did.
-  /// </summary>
-  private async Task EnsureGround() {
-    if (GameManager.instance.gameMode is GameMode.Editor && this.isGroundLoaded) {
-      return;
-    }
-
-    // The load must start from the game's own loop.
-    await this.WaitFrames(2);
-
-    if (!await GameManager.instance.Load(GameMode.Editor, Purpose.NewMap)) {
-      throw new TestScenarioException("The new map did not load.");
-    }
-
-    await this.WaitFrames(60);
-
-    ProvingGroundLoader.Apply(this.World);
-
-    await this.WaitFrames(60);
-
-    this.isGroundLoaded = true;
-  }
 }

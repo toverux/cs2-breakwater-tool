@@ -99,7 +99,9 @@
 
   <!-- The proving ground's patches of real terrain, loaded by Scenarios/Ground/ProvingSites.cs by
        resource name: Ground.<site>. The scenarios' progress overlay draws with Unity's immediate
-       mode GUI, their album encodes PNG, and their save story finds saves among the game's assets. -->
+       mode GUI, their album encodes PNG, their save story finds saves among the game's assets, and
+       their judging round reads and writes its JSON files with the Newtonsoft.Json the game
+       ships. -->
   <ItemGroup Condition="'$(Configuration)' == 'Debug'">
     <EmbeddedResource Include="Scenarios\Ground\Patches\*.r16" LogicalName="Ground.%(Filename)" />
     <Reference Include="UnityEngine.IMGUIModule">
@@ -112,6 +114,9 @@
       <Private>false</Private>
     </Reference>
     <Reference Include="Colossal.AssetPipeline">
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Newtonsoft.Json">
       <Private>false</Private>
     </Reference>
   </ItemGroup>

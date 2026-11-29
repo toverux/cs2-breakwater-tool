@@ -21,6 +21,18 @@ internal static class ScenarioRegistry {
   /// </summary>
   internal const Category ScenarioCategory = (Category) (1 << 20);
 
+  /// <summary>
+  /// The category of the judging round, which shoots pictures for the style judges and tests
+  /// nothing: a bit of its own, so that a run of <see cref="ScenarioCategory"/> leaves it out.
+  /// </summary>
+  internal const Category JudgingCategory = (Category) (1 << 21);
+
+  /// <summary>
+  /// The category of the layout's timing, which loads the game for minutes and tests little: a bit
+  /// of its own, so that a run of <see cref="ScenarioCategory"/> leaves it out.
+  /// </summary>
+  internal const Category CostCategory = (Category) (1 << 22);
+
   internal static void Register() {
     var scenarios = TestScenarioSystem.instance.scenarios;
 

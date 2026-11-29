@@ -35,7 +35,9 @@ export type ParameterName =
   | 'UnderLayerDepth'
   | 'Tumble'
   | 'ToeShare'
-  | 'LevelHeight';
+  | 'LevelHeight'
+  | 'ToeCarry'
+  | 'HasFlushEnds';
 
 /**
  * A chosen prefab as the Stones row shows it, C# `StoneVerdict`.

@@ -1,84 +1,42 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
+using Unity.Collections;
 using Unity.Mathematics;
 
 namespace BreakwaterTool.Layout;
 
-internal sealed partial class ToeField {
-  // [PERF] Tables, in place of a search of the next cell's lines for the one that goes on.
-  // Per mask of a cell's corners, then per side of the cell: the side by which the line that enters
-  // there leaves, and the side by which the one that leaves there entered; -1 where none does.
-  private static readonly int[] Leaves = [
-    .. Enumerable.Range(0, 64).Select(static at => ToeField.LeaveOf(at / 4, at % 4))
-  ];
-
-  private static readonly int[] Enters = [
-    .. Enumerable.Range(0, 64)
-      .Select(static at =>
-        Array.IndexOf(ToeField.Leaves, at % 4, at / 4 * 4, 4) is var found and >= 0
-          ? found % 4
-          : -1
-      )
-  ];
-
-  // The arrays below are set once, by SortCells from the constructor, which readonly forbids.
-  private CellState[] states = [];
-
-  // [PERF] The cells inside, by the least distance of their corners, in buckets of a cell's width,
-  // in place of a scan of the grid at each level, which only crosses the few buckets below it.
-  private int[] cells = [];
-
-  private int[] buckets = [];
-
-  // Per distance, in steps of a cell's width, whether the field folds there.
-  private bool[] folds = [];
-
-  // [PERF] Per cell and line through it, the level that last took it, in place of a dictionary of
-  // the segments' ends at each level. A cell holds two lines on a saddle, entering by the sides 0
-  // and 2, or 1 and 3.
-  private byte[] takenBy = [];
-
-  // The level being traced, which each call to Contours moves on.
-  private byte stamp;
-
+internal partial struct ToeField {
   /// <summary>
-  /// The greatest distance of the corners of the cells inside the outline.
+  /// Puts into a list the lines at a distance from the toe, clipped to the outline.
   /// </summary>
-  internal float Highest { get; private set; }
-
-  /// <summary>
-  /// The lines at a distance from the toe, clipped to the outline.
-  /// </summary>
-  internal List<RowLine> Contours(float level) {
+  internal void Contours(float level, ref RowLines lines) {
     if (++this.stamp == 0) {
-      Array.Clear(this.takenBy, 0, this.takenBy.Length);
+      for (var i = 0; i < this.takenBy.Length; i++) {
+        this.takenBy[i] = 0;
+      }
 
       this.stamp = 1;
     }
 
-    var lines = new List<RowLine>();
-    var last = Math.Min((int) (level / this.cell), this.folds.Length - 1);
+    lines.Clear();
+
+    var last = math.min((int) (level / this.grid.Cell), this.folds.Length - 1);
 
     // A cell's corners are at most its diagonal apart in distance.
-    var first = Math.Max(0, (int) ((level / this.cell) - 1.42f));
+    var first = math.max(0, (int) ((level / this.grid.Cell) - 1.42f));
 
     for (var bucket = first; bucket <= last; bucket++) {
       for (var k = this.buckets[bucket]; k < this.buckets[bucket + 1]; k++) {
-        this.AddLines(this.cells[k], level, lines);
+        this.AddLines(this.cells[k], level, ref lines);
       }
     }
-
-    return lines;
   }
 
   /// <summary>
   /// Whether the field folds between two levels, where two sides of the breakwater meet.
   /// </summary>
-  internal bool HasFold(float from, float to) {
-    var last = Math.Min((int) (to / this.cell), this.folds.Length - 1);
+  internal readonly bool HasFold(float from, float to) {
+    var last = math.min((int) (to / this.grid.Cell), this.folds.Length - 1);
 
-    for (var bucket = Math.Max(0, (int) (from / this.cell) - 1); bucket <= last; bucket++) {
+    for (var bucket = math.max(0, (int) (from / this.grid.Cell) - 1); bucket <= last; bucket++) {
       if (this.folds[bucket]) {
         return true;
       }
@@ -87,140 +45,32 @@ internal sealed partial class ToeField {
     return false;
   }
 
-  /// <summary>
-  /// Sorts the cells inside the outline into buckets by their least distance, and marks the
-  /// distances at which the field folds.
-  /// </summary>
-  private void SortCells() {
-    this.states = new CellState[this.distances.Length];
-    this.takenBy = new byte[2 * this.distances.Length];
+  private static NativeArray<int> LeavesTable(Allocator allocator) {
+    var leaves = new NativeArray<int>(64, allocator);
 
-    // As far as the grid's corners are apart, in cells: no bucket is past it.
-    this.folds = new bool[this.countX + this.countZ];
-    this.buckets = new int[this.folds.Length + 1];
+    for (var at = 0; at < leaves.Length; at++) {
+      leaves[at] = ToeField.LeaveOf(at / 4, at % 4);
+    }
 
-    var rows = this.MarkOutline();
-    var inside = new int[rows.Sum(static row => Math.Max(0, row.Last - row.First + 1))];
-    var bucketOf = new int[inside.Length];
-    var count = 0;
+    return leaves;
+  }
 
-    for (var j = 0; j < rows.Length; j++) {
-      var state = CellState.Outside;
+  private static NativeArray<int> EntersTable(NativeArray<int> leaves, Allocator allocator) {
+    var enters = new NativeArray<int>(64, allocator);
 
-      for (var i = rows[j].First; i <= rows[j].Last; i++) {
-        var node = (j * this.countX) + i;
+    for (var at = 0; at < enters.Length; at++) {
+      var mask = at / 4 * 4;
 
-        // [PERF] One test for all the cells between two that the outline crosses, all inside or all
-        // outside, in place of one per cell.
-        if (this.states[node] is not CellState.Crossed) {
-          if (this.states[node - 1] is CellState.Crossed) {
-            state = this.Contains(this.Node(node) + (0.5f * this.cell))
-              ? CellState.Inside
-              : CellState.Outside;
-          }
+      enters[at] = -1;
 
-          this.states[node] = state;
-        }
-
-        if (this.states[node] is not CellState.Outside) {
-          inside[count] = node;
-          bucketOf[count] = this.Measure(node);
-          count++;
+      for (var side = 0; side < 4 && enters[at] < 0; side++) {
+        if (leaves[mask + side] == at % 4) {
+          enters[at] = side;
         }
       }
     }
 
-    // Each bucket's start among the sorted cells, from the cells counted one place further.
-    for (var bucket = 1; bucket < this.buckets.Length; bucket++) {
-      this.buckets[bucket] += this.buckets[bucket - 1];
-    }
-
-    this.cells = new int[count];
-
-    var next = (int[]) this.buckets.Clone();
-
-    for (var k = 0; k < count; k++) {
-      this.cells[next[bucketOf[k]]++] = inside[k];
-    }
-  }
-
-  /// <summary>
-  /// Counts a cell in its bucket, which it returns, in the folds, and in the highest distance.
-  /// </summary>
-  private int Measure(int node) {
-    var a = this.distances[node];
-    var b = this.distances[node + 1];
-    var c = this.distances[node + this.countX];
-    var d = this.distances[node + this.countX + 1];
-    var least = Math.Min(Math.Min(a, b), Math.Min(c, d));
-    var most = Math.Max(Math.Max(a, b), Math.Max(c, d));
-    var bucket = (int) (least / this.cell);
-
-    if (most > this.Highest) {
-      this.Highest = most;
-    }
-
-    // The gradient at the cell's first corner, two cells long: across a single cell, it is as steep
-    // as anywhere when the fold runs along the cell's side.
-    var slopeX = b - this.distances[node - 1];
-    var slopeZ = c - this.distances[node - this.countX];
-    var fold = 2f * this.cell * ToeField.FoldGradient;
-    var level = (int) (a / this.cell);
-
-    // Not the toe itself, in the first bucket: the distance rises on both its sides.
-    if (level > 0 && (slopeX * slopeX) + (slopeZ * slopeZ) < fold * fold) {
-      this.folds[level] = true;
-    }
-
-    this.buckets[bucket + 1]++;
-
-    return bucket;
-  }
-
-  /// <summary>
-  /// Marks the cells the outline crosses, and returns the first and last column of each row's, the
-  /// first past the last in a row it misses.
-  /// </summary>
-  private (int First, int Last)[] MarkOutline() {
-    var rows = new (int First, int Last)[this.countZ];
-
-    for (var j = 0; j < rows.Length; j++) {
-      rows[j] = (this.countX, -1);
-    }
-
-    for (var k = 0; k < this.outline.Length; k++) {
-      var a = (this.outline[k] - this.origin) / this.cell;
-      var b = (this.outline[(k + 1) % this.outline.Length] - this.origin) / this.cell;
-
-      if (a.y > b.y) {
-        (a, b) = (b, a);
-      }
-
-      for (var j = (int) a.y; j <= (int) b.y; j++) {
-        // The part of the edge in this row of cells.
-        var u = math.saturate((new float2(j, j + 1) - a.y) / math.max(b.y - a.y, 1e-6f));
-        var x = math.lerp(a.x, b.x, u);
-        var first = (int) math.cmin(x);
-        var last = (int) math.cmax(x);
-
-        for (var i = first; i <= last; i++) {
-          this.states[(j * this.countX) + i] = CellState.Crossed;
-        }
-
-        rows[j] = (Math.Min(rows[j].First, first), Math.Max(rows[j].Last, last));
-      }
-    }
-
-    return rows;
-  }
-
-  /// <summary>
-  /// The point of a node, and of a cell's corner of least x and z.
-  /// </summary>
-  private float2 Node(int node) {
-    var z = node / this.countX;
-
-    return this.origin + (new float2(node - (z * this.countX), z) * this.cell);
+    return enters;
   }
 
   /// <summary>
@@ -247,18 +97,149 @@ internal sealed partial class ToeField {
   }
 
   /// <summary>
+  /// Sorts the cells inside the outline into buckets by their least distance, and marks the
+  /// distances at which the field folds.
+  /// </summary>
+  private void SortCells(Allocator allocator) {
+    using var rows = this.MarkOutline();
+    var most = 0;
+
+    for (var j = 0; j < rows.Length; j++) {
+      most += math.max(0, rows[j].y - rows[j].x + 1);
+    }
+
+    var inside = new NativeArray<int>(most, Allocator.Temp);
+    var bucketOf = new NativeArray<int>(most, Allocator.Temp);
+    var count = 0;
+
+    for (var j = 0; j < rows.Length; j++) {
+      var state = CellState.Outside;
+
+      for (var i = rows[j].x; i <= rows[j].y; i++) {
+        var node = (j * this.grid.CountX) + i;
+
+        // [PERF] One test for all the cells between two that the outline crosses, all inside or all
+        // outside, in place of one per cell.
+        if (this.states[node] is not CellState.Crossed) {
+          if (this.states[node - 1] is CellState.Crossed) {
+            state = this.Outline.Contains(this.grid.Node(node) + (0.5f * this.grid.Cell))
+              ? CellState.Inside
+              : CellState.Outside;
+          }
+
+          this.states[node] = state;
+        }
+
+        if (this.states[node] is not CellState.Outside) {
+          inside[count] = node;
+          bucketOf[count] = this.Measure(node);
+          count++;
+        }
+      }
+    }
+
+    // Each bucket's start among the sorted cells, from the cells counted one place further.
+    for (var bucket = 1; bucket < this.buckets.Length; bucket++) {
+      this.buckets[bucket] += this.buckets[bucket - 1];
+    }
+
+    this.cells = new NativeArray<int>(count, allocator);
+
+    var next = new NativeArray<int>(this.buckets, Allocator.Temp);
+
+    for (var k = 0; k < count; k++) {
+      this.cells[next[bucketOf[k]]++] = inside[k];
+    }
+
+    inside.Dispose();
+    bucketOf.Dispose();
+    next.Dispose();
+  }
+
+  /// <summary>
+  /// Counts a cell in its bucket, which it returns, in the folds, and in the highest distance.
+  /// </summary>
+  private int Measure(int node) {
+    var a = this.distances[node];
+    var b = this.distances[node + 1];
+    var c = this.distances[node + this.grid.CountX];
+    var d = this.distances[node + this.grid.CountX + 1];
+    var least = math.min(math.min(a, b), math.min(c, d));
+    var most = math.max(math.max(a, b), math.max(c, d));
+    var bucket = (int) (least / this.grid.Cell);
+
+    if (most > this.Highest) {
+      this.Highest = most;
+    }
+
+    // The gradient at the cell's first corner, two cells long: across a single cell, it is as steep
+    // as anywhere when the fold runs along the cell's side.
+    var slopeX = b - this.distances[node - 1];
+    var slopeZ = c - this.distances[node - this.grid.CountX];
+    var fold = 2f * this.grid.Cell * ToeField.FoldGradient;
+    var level = (int) (a / this.grid.Cell);
+
+    // Not the toe itself, in the first bucket: the distance rises on both its sides.
+    if (level > 0 && (slopeX * slopeX) + (slopeZ * slopeZ) < fold * fold) {
+      this.folds[level] = true;
+    }
+
+    this.buckets[bucket + 1]++;
+
+    return bucket;
+  }
+
+  /// <summary>
+  /// Marks the cells the outline crosses, and returns the first and last column of each row's, the
+  /// first past the last in a row it misses.
+  /// </summary>
+  private NativeArray<int2> MarkOutline() {
+    var rows = new NativeArray<int2>(this.grid.CountZ, Allocator.Temp);
+    var points = this.Outline.Points;
+
+    for (var j = 0; j < rows.Length; j++) {
+      rows[j] = new int2(this.grid.CountX, -1);
+    }
+
+    for (var k = 0; k < points.Length; k++) {
+      var a = (points[k] - this.grid.Origin) / this.grid.Cell;
+      var b = (points[(k + 1) % points.Length] - this.grid.Origin) / this.grid.Cell;
+
+      if (a.y > b.y) {
+        (a, b) = (b, a);
+      }
+
+      for (var j = (int) a.y; j <= (int) b.y; j++) {
+        // The part of the edge in this row of cells.
+        var u = math.saturate((new float2(j, j + 1) - a.y) / math.max(b.y - a.y, 1e-6f));
+        var x = math.lerp(a.x, b.x, u);
+        var first = (int) math.cmin(x);
+        var last = (int) math.cmax(x);
+
+        for (var i = first; i <= last; i++) {
+          this.states[(j * this.grid.CountX) + i] = CellState.Crossed;
+        }
+
+        rows[j] = new int2(math.min(rows[j].x, first), math.max(rows[j].y, last));
+      }
+    }
+
+    return rows;
+  }
+
+  /// <summary>
   /// Which of a cell's corners are at a level or higher.
   /// </summary>
-  private int Mask(int node, float level) =>
+  private readonly int Mask(int node, float level) =>
     (this.distances[node] >= level ? 1 : 0) |
     (this.distances[node + 1] >= level ? 2 : 0) |
-    (this.distances[node + this.countX + 1] >= level ? 4 : 0) |
-    (this.distances[node + this.countX] >= level ? 8 : 0);
+    (this.distances[node + this.grid.CountX + 1] >= level ? 4 : 0) |
+    (this.distances[node + this.grid.CountX] >= level ? 8 : 0);
 
   /// <summary>
   /// Adds the lines of a level that cross a cell, each followed to both its ends.
   /// </summary>
-  private void AddLines(int node, float level, List<RowLine> lines) {
+  private void AddLines(int node, float level, ref RowLines lines) {
     var mask = this.Mask(node, level);
 
     if (mask is 0 or 15) {
@@ -266,8 +247,8 @@ internal sealed partial class ToeField {
     }
 
     for (var side = 0; side < 4; side++) {
-      if (ToeField.Leaves[(4 * mask) + side] >= 0 && !this.IsTaken(node, side)) {
-        this.Trace(node, side, level, lines);
+      if (this.leaves[(4 * mask) + side] >= 0 && !this.IsTaken(node, side)) {
+        this.Trace(node, side, level, ref lines);
       }
     }
   }
@@ -275,7 +256,7 @@ internal sealed partial class ToeField {
   /// <summary>
   /// Adds the parts inside the outline of the line that enters a cell by a side, taking its cells.
   /// </summary>
-  private void Trace(int node, int side, float level, List<RowLine> lines) {
+  private void Trace(int node, int side, float level, ref RowLines lines) {
     var start = node;
     var enter = side;
     var isLoop = false;
@@ -285,24 +266,25 @@ internal sealed partial class ToeField {
     // inside off its edge.
     while (!isLoop && this.states[this.Across(start, enter)] is not CellState.Outside) {
       start = this.Across(start, enter);
-      enter = ToeField.Enters[(4 * this.Mask(start, level)) + (enter ^ 2)];
+      enter = this.enters[(4 * this.Mask(start, level)) + (enter ^ 2)];
       isLoop = start == node && enter == side;
     }
 
-    var pieces = new List<List<float2>>();
+    this.pieces.Clear();
+
     var from = this.Crossing(start, enter, level);
 
     while (this.states[start] is not CellState.Outside && !this.IsTaken(start, enter)) {
       this.Take(start, enter);
 
-      var leave = ToeField.Leaves[(4 * this.Mask(start, level)) + enter];
+      var leave = this.leaves[(4 * this.Mask(start, level)) + enter];
       var to = this.Crossing(start, leave, level);
 
       if (this.states[start] is CellState.Inside) {
-        ToeField.Add(from, to, pieces);
+        this.AddSegment(from, to);
       }
       else {
-        this.Clip(from, to, pieces);
+        this.Clip(from, to);
       }
 
       from = to;
@@ -310,24 +292,39 @@ internal sealed partial class ToeField {
       enter = leave ^ 2;
     }
 
+    var count = this.pieces.lines.Length;
+
     // A loop's last piece goes on into its first.
-    if (isLoop && pieces.Count > 1 && pieces[^1][^1].Equals(pieces[0][0])) {
-      pieces[^1].AddRange(pieces[0].Skip(1));
-      pieces.RemoveAt(0);
-    }
+    var isJoined = isLoop &&
+      count > 1 &&
+      this.pieces.points[this.pieces.lines[^1].Last]
+        .Equals(this.pieces.points[this.pieces.lines[0].Start]);
 
-    foreach (var piece in pieces) {
-      var isClosed = piece[^1].Equals(piece[0]);
+    for (var k = isJoined ? 1 : 0; k < count; k++) {
+      var first = lines.points.Length;
 
-      if (isClosed) {
-        piece.RemoveAt(piece.Count - 1);
+      this.CopyPiece(k, 0, ref lines);
+
+      if (isJoined && k == count - 1) {
+        this.CopyPiece(0, 1, ref lines);
       }
 
-      lines.Add(new RowLine([.. piece], isClosed));
+      lines.EndLine(first);
     }
   }
 
-  private bool IsTaken(int node, int enter) =>
+  /// <summary>
+  /// Adds a piece's points to the lines', but for a number of its first.
+  /// </summary>
+  private readonly void CopyPiece(int piece, int skipped, ref RowLines lines) {
+    var line = this.pieces.lines[piece];
+
+    for (var i = line.Start + skipped; i <= line.Last; i++) {
+      lines.points.Add(this.pieces.points[i]);
+    }
+  }
+
+  private readonly bool IsTaken(int node, int enter) =>
     this.takenBy[(2 * node) + (enter >> 1)] == this.stamp;
 
   private void Take(int node, int enter) => this.takenBy[(2 * node) + (enter >> 1)] = this.stamp;
@@ -335,44 +332,45 @@ internal sealed partial class ToeField {
   /// <summary>
   /// The cell across a side of a cell.
   /// </summary>
-  private int Across(int node, int side) =>
+  private readonly int Across(int node, int side) =>
     node +
     side switch {
-      0 => -this.countX,
+      0 => -this.grid.CountX,
       1 => 1,
-      2 => this.countX,
+      2 => this.grid.CountX,
       _ => -1
     };
 
   /// <summary>
   /// Where a level crosses a side of a cell.
   /// </summary>
-  private float2 Crossing(int node, int side, float level) {
+  private readonly float2 Crossing(int node, int side, float level) {
     var from = side switch {
       1 => node + 1,
-      2 => node + this.countX,
+      2 => node + this.grid.CountX,
       _ => node
     };
 
     var alongX = side % 2 == 0;
     var a = this.distances[from];
-    var b = this.distances[alongX ? from + 1 : from + this.countX];
-    var offset = math.saturate((level - a) / (b - a)) * this.cell;
+    var b = this.distances[alongX ? from + 1 : from + this.grid.CountX];
+    var offset = math.saturate((level - a) / (b - a)) * this.grid.Cell;
 
-    return this.Node(from) + (alongX ? new float2(offset, 0f) : new float2(0f, offset));
+    return this.grid.Node(from) + (alongX ? new float2(offset, 0f) : new float2(0f, offset));
   }
 
   /// <summary>
-  /// Adds the parts of a segment inside the outline to a line's pieces.
+  /// Adds the parts of a segment inside the outline to the line's pieces.
   /// </summary>
-  private void Clip(float2 from, float2 to, List<List<float2>> pieces) {
+  private void Clip(float2 from, float2 to) {
     var along = to - from;
-    var cuts = new List<float>();
-    var cornerX = this.outline[^1].x - from.x;
-    var cornerZ = this.outline[^1].y - from.y;
+    var points = this.Outline.Points;
+    var cornerX = points[^1].x - from.x;
+    var cornerZ = points[^1].y - from.y;
 
-    // [PERF] Spelled out, in place of cross products of float2, calls Mono does not inline.
-    foreach (var point in this.outline) {
+    this.cuts.Clear();
+
+    foreach (var point in points) {
       var nextX = point.x - from.x;
       var nextZ = point.y - from.y;
       var edgeX = nextX - cornerX;
@@ -385,22 +383,22 @@ internal sealed partial class ToeField {
 
       // None where they are parallel, both infinite or not numbers.
       if (cut is > 0f and < 1f && onEdge is >= 0f and <= 1f) {
-        cuts.Add(cut);
+        this.cuts.Add(cut);
       }
 
       cornerX = nextX;
       cornerZ = nextZ;
     }
 
-    cuts.Sort();
+    this.cuts.Sort();
 
     var start = from;
 
-    for (var k = 0; k <= cuts.Count; k++) {
-      var end = k < cuts.Count ? from + (cuts[k] * along) : to;
+    for (var k = 0; k <= this.cuts.Length; k++) {
+      var end = k < this.cuts.Length ? from + (this.cuts[k] * along) : to;
 
-      if (this.Contains((start + end) * 0.5f)) {
-        ToeField.Add(start, end, pieces);
+      if (this.Outline.Contains((start + end) * 0.5f)) {
+        this.AddSegment(start, end);
       }
 
       start = end;
@@ -408,19 +406,25 @@ internal sealed partial class ToeField {
   }
 
   /// <summary>
-  /// Adds a segment to a line's last piece where it goes on from it, or to a new one.
+  /// Adds a segment to the line's last piece where it goes on from it, or to a new one.
   /// </summary>
-  private static void Add(float2 from, float2 to, List<List<float2>> pieces) {
+  private void AddSegment(float2 from, float2 to) {
     if (from.Equals(to)) {
       return;
     }
 
-    if (pieces.Count > 0 && pieces[^1][^1].Equals(from)) {
-      pieces[^1].Add(to);
+    if (this.pieces.lines.Length > 0 && this.pieces.points[^1].Equals(from)) {
+      this.pieces.points.Add(to);
+      this.pieces.lines[^1] = this.pieces.lines[^1] with {
+        Count = this.pieces.lines[^1].Count + 1
+      };
+
+      return;
     }
-    else {
-      pieces.Add([from, to]);
-    }
+
+    this.pieces.lines.Add(new RowLine(this.pieces.points.Length, 2, false));
+    this.pieces.points.Add(from);
+    this.pieces.points.Add(to);
   }
 
   /// <summary>

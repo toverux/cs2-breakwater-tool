@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Unity.Collections;
 using Unity.Mathematics;
-using Random = Unity.Mathematics.Random;
 
 namespace BreakwaterTool.Layout;
 
@@ -16,6 +16,8 @@ namespace BreakwaterTool.Layout;
 /// crest) or the rows of two sides meet (a jetty's spine). Its stones are placed fresh along it, a
 /// stone spacing apart and each between two stones of the row below, a brick bond; a toe line's end
 /// turns its rows round it, as on a breakwater's head.
+/// The layout resolves its inputs here, and its host runs the laying as jobs, on Burst in the game
+/// (<see cref="LayoutWork"/>).
 /// </summary>
 internal static class BreakwaterLayout {
   /// <summary>
@@ -93,37 +95,19 @@ internal static class BreakwaterLayout {
       };
     }
 
-    var field = new ToeField(
-      polygon,
-      toe,
-      cell: BreakwaterLayout.Cell(math.min(stoneSpacing, rowSpacing)),
-      host
-    );
-
-    var builder = new Builder(shapes, parameters, host, field) {
-      Kept = kept,
-      Centres = centres,
-      MeanHeight = kept.Average(i => shapes[i].Height),
-      StoneSpacing = stoneSpacing,
-      RowSpacing = rowSpacing,
-      Sampler = new RowSampler(stoneSpacing, rowSpacing)
-    };
-
-    var toeLines = BreakwaterLayout.ToeLines(polygon, toe);
-
-    for (var layer = 0; layer < parameters.Layers; layer++) {
-      builder.LayRows(toeLines, layer);
-    }
+    var cell = BreakwaterLayout.Cell(math.min(stoneSpacing, rowSpacing));
+    var grid = FieldGrid.Over(polygon, cell);
+    var (stones, rows) = LayStones();
 
     // Rows close up on steep ground, so a slope can hold more stones than its area's estimate.
-    if (builder.Stones.Count > BreakwaterLayout.Guard) {
+    if (stones.Length > BreakwaterLayout.Guard) {
       return new LayoutResult {
         Verdict = LayoutVerdict.OverGuard,
         Estimate = (int) estimate,
         ToeEdges = toe,
         LeftOut = leftOut,
-        Rows = builder.Rows,
-        FieldCells = field.CellCount,
+        Rows = rows,
+        FieldCells = grid.NodeCount,
         StoneSpacing = stoneSpacing,
         RowSpacing = rowSpacing
       };
@@ -131,15 +115,62 @@ internal static class BreakwaterLayout {
 
     return new LayoutResult {
       Verdict = LayoutVerdict.Laid,
-      Stones = builder.Stones,
+      Stones = stones,
       Estimate = (int) estimate,
       ToeEdges = toe,
       LeftOut = leftOut,
-      Rows = builder.Rows,
-      FieldCells = field.CellCount,
+      Rows = rows,
+      FieldCells = grid.NodeCount,
       StoneSpacing = stoneSpacing,
       RowSpacing = rowSpacing
     };
+
+    // The jobs' inputs and outputs live as long as the host runs them.
+    (LaidStone[] Stones, int Rows) LayStones() {
+      using var points = new NativeArray<float2>([.. polygon], Allocator.TempJob);
+      using var isToe = new NativeArray<bool>(toe, Allocator.TempJob);
+
+      using var distances = new NativeArray<float>(
+        grid.NodeCount,
+        Allocator.TempJob,
+        NativeArrayOptions.UninitializedMemory
+      );
+
+      using var shapeData = new NativeArray<ShapeData>(
+        [
+          .. shapes.Select((shape, i) =>
+            new ShapeData(centres[i], shape.Angle, shape.MinY, shape.MaxY)
+          )
+        ],
+        Allocator.TempJob
+      );
+
+      using var keptShapes = new NativeArray<int>(kept, Allocator.TempJob);
+      using var laid = new NativeList<LaidStone>(Allocator.TempJob);
+      using var rowCount = new NativeReference<int>(Allocator.TempJob);
+      var outline = new Outline(points, isToe);
+      var meanHeight = kept.Average(i => shapes[i].Height);
+
+      host.Run(
+        new ToeDistanceJob {
+          outline = outline,
+          grid = grid,
+          distances = distances
+        },
+        new LayoutWork {
+          outline = outline,
+          grid = grid,
+          distances = distances,
+          shapes = shapeData,
+          kept = keptShapes,
+          settings = BreakwaterLayout.Settings(parameters, spacings, meanHeight),
+          stones = laid,
+          rows = rowCount
+        }
+      );
+
+      return (laid.AsArray().ToArray(), rowCount.Value);
+    }
   }
 
   /// <summary>
@@ -197,6 +228,7 @@ internal static class BreakwaterLayout {
   /// both its ends; every edge when the boundary is level.
   /// Where no edge is, the low part is a corner, on a slope falling across the outline: the toe is
   /// then the two edges that meet there.
+  /// The toe so chosen then takes the edges that carry on it, as <see cref="CarryToe"/> says.
   /// </summary>
   internal static bool[] ToeEdges(
     IReadOnlyList<float2> polygon,
@@ -221,8 +253,48 @@ internal static class BreakwaterLayout {
       toe[(lowest + polygon.Count - 1) % polygon.Count] = true;
     }
 
+    if (parameters.ToeCarry > 0f) {
+      BreakwaterLayout.CarryToe(polygon, toe, math.cos(math.radians(parameters.ToeCarry)));
+    }
+
     return toe;
   }
+
+  /// <summary>
+  /// Joins to the toe each edge off it that carries on a toe run, turning from it by a cosine of at
+  /// least the least given, edge after edge.
+  /// </summary>
+  private static void CarryToe(IReadOnlyList<float2> polygon, bool[] toe, float least) {
+    var count = polygon.Count;
+
+    // Nothing bounds the turns it adds up, so an outline whose every turn is within the carry takes
+    // the toe all round, an accepted limit.
+    for (var isCarried = true; isCarried;) {
+      isCarried = false;
+
+      for (var i = 0; i < count; i++) {
+        var before = (i + count - 1) % count;
+        var after = (i + 1) % count;
+
+        if (!toe[i] &&
+          ((toe[before] && math.dot(Direction(before), Direction(i)) >= least) ||
+            (toe[after] && math.dot(Direction(i), Direction(after)) >= least))) {
+          toe[i] = true;
+          isCarried = true;
+        }
+      }
+    }
+
+    float2 Direction(int edge) => math.normalizesafe(polygon[(edge + 1) % count] - polygon[edge]);
+  }
+
+  /// <summary>
+  /// Whether rows stand far enough apart to end flush: a flush stacks the joints of every row
+  /// nearest the end, and the barest spot between stacked joints, half the diagonal of a stone
+  /// spacing and a row spacing from its stones, stays within the room of an even bond's barest one
+  /// only while rows are at least half a stone spacing apart.
+  /// </summary>
+  internal static bool CanFlush(float2 spacings) => spacings.y >= 0.5f * spacings.x;
 
   /// <summary>
   /// The field's step for the smaller of the spacings, in metres: a quarter of it draws a seam
@@ -233,316 +305,29 @@ internal static class BreakwaterLayout {
   private static float Cell(float spacing) => math.min(math.max(0.5f, spacing / 4f), spacing / 2f);
 
   /// <summary>
-  /// The toe as lines: each run of consecutive toe edges, open, or the whole polygon, closed, when
-  /// every edge is toe.
+  /// The parameters the layout's work lays by.
   /// </summary>
-  private static List<RowLine> ToeLines(IReadOnlyList<float2> polygon, bool[] toe) {
-    if (toe.All(static edge => edge)) {
-      return [new RowLine([.. polygon], true)];
-    }
-
-    var runs = new List<List<float2>>();
-
-    // Start after an edge off the toe, so that no run wraps round the start.
-    var start = Array.IndexOf(toe, false) + 1;
-    List<float2>? run = null;
-
-    for (var k = 0; k < polygon.Count; k++) {
-      var i = (start + k) % polygon.Count;
-
-      if (!toe[i]) {
-        run = null;
-
-        continue;
-      }
-
-      if (run is null) {
-        run = [polygon[i]];
-        runs.Add(run);
-      }
-
-      run.Add(polygon[(i + 1) % polygon.Count]);
-    }
-
-    return runs.ConvertAll(static points => new RowLine([.. points], false));
-  }
-
-  /// <summary>
-  /// The rows of one layout and the stones they hold so far.
-  /// </summary>
-  private sealed class Builder(
-    IReadOnlyList<StoneShape> shapes,
+  private static LayoutSettings Settings(
     BreakwaterParameters parameters,
-    ILayoutHost host,
-    ToeField field
-  ) {
-    /// <summary>
-    /// The distance on the ground, round a stone, over which its tilt is read.
-    /// </summary>
-    private const float TiltReach = 1.5f;
-
-    /// <summary>
-    /// How near two stones of one layer may be placed, as a share of the smaller of the stone and
-    /// row spacings: where rows from two sides meet, it keeps the stones of one from lying on the
-    /// other's.
-    /// </summary>
-    private const float LeastGap = 2f / 3f;
-
-    /// <summary>
-    /// How near two stones of one layer may lie, as a share of the smaller of the stone and row
-    /// spacings, once each is off its place by the irregularity.
-    /// </summary>
-    private const float LeastApart = 0.5f;
-
-    // Every random draw of the layout, in a fixed order, hence a single mutable stream.
-    private Random random = new(math.max(1u, (parameters.Seed * 7919u) + 1u));
-
-    internal required int[] Kept { get; init; }
-
-    internal required float2[] Centres { get; init; }
-
-    internal required float MeanHeight { get; init; }
-
-    internal required float StoneSpacing { get; init; }
-
-    internal required float RowSpacing { get; init; }
-
-    internal required RowSampler Sampler { get; init; }
-
-    internal List<LaidStone> Stones { get; } = [];
-
-    internal int Rows { get; private set; }
-
-    /// <summary>
-    /// How far the barest spot of an even bond is from its stones: the radius of the circle through
-    /// three of them.
-    /// </summary>
-    private float Room =>
-      ((0.25f * this.StoneSpacing * this.StoneSpacing) + (this.RowSpacing * this.RowSpacing)) /
-      math.max(2f * this.RowSpacing, this.StoneSpacing);
-
-    /// <summary>
-    /// Lays a layer's rows, the first on the toe, until none is left.
-    /// </summary>
-    internal void LayRows(IReadOnlyList<RowLine> toe, int layer) {
-      // A second layer sits half a row and half a stone off the first.
-      var shift = layer * 0.5f;
-      var level = shift * this.RowSpacing;
-      var gap = this.Gap(this.RowSpacing);
-      var taken = new PlaceGrid(gap, this.Room);
-      var below = new List<RowPlace>();
-
-      // Past the guard the layout is refused anyway: an outline that crosses itself misleads the
-      // estimate, which nets its lobes' areas.
-      while (level <= field.Highest && this.Stones.Count <= BreakwaterLayout.Guard) {
-        // The toe's own row is laid however short its lines are.
-        var lines = level > 0f
-          ? field.Contours(level).Where(line => !this.IsSliver(line))
-          : toe;
-
-        var row = new List<RowPlace>();
-        var corners = new List<RowPlace>();
-
-        foreach (var place in this.Sampler.Place(lines, below, shift, corners)) {
-          if (taken.TryTake(place, gap)) {
-            row.Add(place);
-          }
-        }
-
-        // At an edge off the toe, the roomiest spot is on the edge itself, and a stone there would
-        // stand half outside: the rows end there anyway, as at the crest.
-        foreach (var corner in corners) {
-          if (field.OffToeDistance(corner.Position) >=
-            math.max(this.StoneSpacing, this.RowSpacing)) {
-            taken.Watch(corner);
-          }
-        }
-
-        this.Rows += row.Count > 0 ? 1 : 0;
-
-        // Rows one spacing apart on the slope: closer seen from above where it is steeper.
-        var rise = this.RowSpacing * math.max(0.5f, this.Emit(row, layer));
-
-        this.Emit(this.Closing(row, level, rise, taken), layer);
-
-        level += rise;
-        below = row;
-      }
-
-      this.Emit(taken.TakeHoles(field), layer);
-    }
-
-    /// <summary>
-    /// The least distance between two places, seen from above, where rows are a distance apart.
-    /// </summary>
-    private float Gap(float rows) => Builder.LeastGap * math.min(this.StoneSpacing, rows);
-
-    /// <summary>
-    /// Whether a line is a piece of row too short for two stones that the outline ends just above:
-    /// the stone it would hold stands over the crest.
-    /// </summary>
-    private bool IsSliver(RowLine line) =>
-      !line.IsClosed &&
-      line.Length < this.StoneSpacing &&
-      field.EndsUphill((line.Points[0] + line.Points[^1]) * 0.5f, 0.25f * this.RowSpacing);
-
-    /// <summary>
-    /// The places that close a row with the one on the other side of the spine, where the next rows
-    /// would come too near each other: on the spine when it is within a rise, otherwise on either
-    /// side of it, as far from each other as from their rows.
-    /// </summary>
-    private List<RowPlace> Closing(
-      List<RowPlace> row,
-      float level,
-      float rise,
-      PlaceGrid taken
-    ) {
-      var places = new List<RowPlace>();
-      var least = this.ClosingGap(rise);
-
-      // Past the gap, so that the next row finds room on the spine where this one leaves it open.
-      var reach = 1.7f * rise;
-
-      // Off the row, whose own line may be the toe, where the field folds too, and low enough for
-      // its line to stay clear of the spine.
-      var start = math.max(0.25f * rise, field.LowestWhole - level);
-
-      // [PERF] No line is traced where no sides meet, in place of a climb from each place.
-      if (!field.HasFold(level + start, level + reach)) {
-        return places;
-      }
-
-      foreach (var place in this.Sampler.Place(field.Contours(level + start), row, 0f)) {
-        if (field.Climb(place.Position, reach - start) is not {} spine) {
-          continue;
-        }
-
-        var climb = math.distance(place.Position, spine);
-        var height = start + climb;
-
-        var closing = place with {
-          Position = height <= rise
-            ? spine
-            : math.lerp(place.Position, spine, ((2f / 3f * height) - start) / climb)
-        };
-
-        // Where the outline bends in, it can pass between the row and the spine.
-        if (field.Contains(closing.Position) && taken.TryTake(closing, least)) {
-          places.Add(closing);
-        }
-      }
-
-      return places;
-    }
-
-    /// <summary>
-    /// The least distance between a closing place and the others: the rows' gap where they rise
-    /// less, as they come closer near the spine; but as far as keeps two stones off their places no
-    /// nearer than <see cref="LeastApart"/>, and at most the rows' own gap.
-    /// </summary>
-    // Off their places by the default irregularity at most: past it, the player asked for disorder,
-    // and the spine would show the ground where a closing place is refused.
-    private float ClosingGap(float rise) {
-      var offPlace = math.min(parameters.Irregularity, BreakwaterParameters.Default.Irregularity) *
-        this.StoneSpacing;
-
-      var apart = (Builder.LeastApart * math.min(this.StoneSpacing, this.RowSpacing)) +
-        (2f * math.SQRT2 * offPlace);
-
-      return math.max(this.Gap(rise), math.min(apart, this.Gap(this.RowSpacing)));
-    }
-
-    /// <summary>
-    /// Lays a stone on each place of a row, and returns the mean cosine of the row's slope, 1 for
-    /// an empty row.
-    /// </summary>
-    private float Emit(List<RowPlace> row, int layer) {
-      if (row.Count == 0) {
-        return 1f;
-      }
-
-      var rowShape = this.Kept[this.random.NextInt(this.Kept.Length)];
-      var cosines = 0f;
-
-      foreach (var (place, direction) in row) {
-        var shape = this.random.NextFloat() < parameters.Mixing
-          ? this.Kept[this.random.NextInt(this.Kept.Length)]
-          : rowShape;
-
-        var xz = place +
-          (this.random.NextFloat2(-1f, 1f) *
-            parameters.Irregularity *
-            this.StoneSpacing);
-
-        var floor = host.HeightAt(xz);
-        var normal = this.Normal(xz);
-
-        cosines += normal.y;
-
-        var along = new float3(direction.x, 0f, direction.y);
-        var up = math.normalize(math.lerp(new float3(0f, 1f, 0f), normal, parameters.FollowSlope));
-        var x = math.normalizesafe(along - (math.dot(along, up) * up), new float3(1f, 0f, 0f));
-        var frame = quaternion.LookRotationSafe(math.cross(x, up), up);
-
-        // Half the stones turned round, for variety without breaking the row.
-        var turn = this.random.NextFloat(-parameters.TurnJitter, parameters.TurnJitter);
-
-        var yaw = math.radians(turn) +
-          (this.random.NextBool() ? math.PI : 0f) +
-          (parameters.IsLongAxisAcross ? math.PI / 2f : 0f);
-
-        var laidFrame = math.mul(frame, quaternion.RotateY(yaw));
-
-        // The footprint's centre on the place, not the prefab's pivot.
-        var centre = this.Centres[shape];
-        var offset = math.rotate(laidFrame, new float3(centre.x, 0f, centre.y));
-        var stone = shapes[shape];
-        var byBottom = floor - (parameters.Embed * stone.Height) - stone.MinY;
-        var byTop = floor + ((1f - parameters.Embed) * this.MeanHeight) - stone.MaxY;
-
-        var position = new float3(
-          xz.x - offset.x,
-          math.lerp(byBottom, byTop, parameters.LevelTops) -
-          (layer * parameters.UnderLayerDepth * this.MeanHeight),
-          xz.y - offset.z
-        );
-
-        var rotation = math.mul(laidFrame, quaternion.RotateY(stone.Angle));
-
-        if (parameters.Tumble > 0f) {
-          // About a random axis through the place on the ground, drawn only when tumbling, so that
-          // a laid breakwater's stones do not depend on this parameter.
-          var tumble = quaternion.AxisAngle(
-            this.random.NextFloat3Direction(),
-            this.random.NextFloat(-1f, 1f) * parameters.Tumble * math.PI
-          );
-
-          var pivot = new float3(xz.x, floor, xz.y);
-
-          position = pivot + math.rotate(tumble, position - pivot);
-          rotation = math.mul(tumble, rotation);
-        }
-
-        this.Stones.Add(new LaidStone(shape, position, rotation));
-      }
-
-      return cosines / row.Count;
-    }
-
-    /// <summary>
-    /// The terrain's unit normal at a point, read over <see cref="TiltReach"/> each way.
-    /// </summary>
-    private float3 Normal(float2 xz) {
-      var dx = new float2(Builder.TiltReach, 0f);
-      var dz = new float2(0f, Builder.TiltReach);
-
-      return math.normalize(
-        new float3(
-          (host.HeightAt(xz - dx) - host.HeightAt(xz + dx)) / (2f * Builder.TiltReach),
-          1f,
-          (host.HeightAt(xz - dz) - host.HeightAt(xz + dz)) / (2f * Builder.TiltReach)
-        )
-      );
-    }
-  }
+    float2 spacings,
+    float meanHeight
+  ) =>
+    new() {
+      Spacings = spacings,
+      MeanHeight = meanHeight,
+      Seed = parameters.Seed,
+      Layers = parameters.Layers,
+      Mixing = parameters.Mixing,
+      Irregularity = parameters.Irregularity,
+      ClosingIrregularity =
+        math.min(parameters.Irregularity, BreakwaterParameters.Default.Irregularity),
+      FollowSlope = parameters.FollowSlope,
+      TurnJitter = parameters.TurnJitter,
+      IsLongAxisAcross = parameters.IsLongAxisAcross,
+      Embed = parameters.Embed,
+      LevelTops = parameters.LevelTops,
+      UnderLayerDepth = parameters.UnderLayerDepth,
+      Tumble = parameters.Tumble,
+      IsFlush = parameters.HasFlushEnds && BreakwaterLayout.CanFlush(spacings)
+    };
 }

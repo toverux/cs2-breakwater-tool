@@ -86,6 +86,9 @@ internal sealed class ToolScenario : ModTestScenario {
     camera.zoom = 100f;
     camera.rotation = new Vector3(60f, 0f, 0f);
 
+    // A click projects the outline's corners through the camera, which must look there first.
+    await this.CameraOnAim("the site");
+
     this.input = new NativeInput();
     this.Tool.Toggle();
 

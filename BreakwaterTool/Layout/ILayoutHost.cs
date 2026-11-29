@@ -3,9 +3,9 @@ using Unity.Mathematics;
 namespace BreakwaterTool.Layout;
 
 /// <summary>
-/// What the layout needs from where it runs: the terrain's heights, and a way to fill its distance
-/// field. The game's adapter samples the terrain and runs the job on Burst; a test's samples a
-/// fixture grid and runs the job's body in a loop.
+/// What the layout needs from where it runs: the terrain's heights, and a way to run its jobs. The
+/// game's host samples the terrain and runs the jobs on Burst; a test's samples a function and runs
+/// the jobs' bodies.
 /// </summary>
 internal interface ILayoutHost {
   /// <summary>
@@ -14,7 +14,8 @@ internal interface ILayoutHost {
   float HeightAt(float2 xz);
 
   /// <summary>
-  /// Fills every cell of the field the job writes, by calling its <c>Execute</c> once per cell.
+  /// Fills every cell of the field, then lays on it with the host's heights, and returns when the
+  /// work is done.
   /// </summary>
-  void Fill(ToeDistanceJob job);
+  void Run(ToeDistanceJob fill, LayoutWork work);
 }

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using BreakwaterTool.Layout;
 using BreakwaterTool.Scenarios.Ground;
@@ -15,9 +16,51 @@ public sealed class ProvingSiteTests {
   /// </summary>
   private const int PictureLimit = 5000;
 
+  /// <summary>
+  /// Each end of the controls Rock armour declares, as the layout parameters it moves from the
+  /// defaults, where each control's other end stands.
+  /// </summary>
+  private static readonly Dictionary<string, BreakwaterParameters> ControlEnds = new() {
+    // At a quarter of the density, the spacings double.
+    ["density-lowest"] = BreakwaterParameters.Default with {
+      Density = 0.25f * BreakwaterParameters.Default.Density
+    },
+    // The loosest order whose stones keep their spacing on every site: a looser one, or one
+    // tumbling more, lays two tall crates too close on the largest sites, by a few centimetres.
+    ["order-rough"] = BreakwaterParameters.Default with {
+      TurnJitter = 45f,
+      Irregularity = 0.05f,
+      LevelTops = 0f,
+      Tumble = 0.03f
+    },
+    ["variety-none"] = BreakwaterParameters.Default with {
+      Mixing = 0f
+    },
+    ["variety-all"] = BreakwaterParameters.Default with {
+      Mixing = 1f
+    },
+    ["root-wrapped"] = BreakwaterParameters.Default with {
+      ToeCarry = 0f
+    },
+    // The fixture stones keep their footprint at any embed, where the game's narrow with depth and
+    // the layout spaces them closer: off-engine, the embed moves the stones only up and down.
+    ["embed-proud"] = BreakwaterParameters.Default with {
+      Embed = 0.25f
+    },
+    ["embed-buried"] = BreakwaterParameters.Default with {
+      Embed = 0.75f
+    },
+    ["slope-upright"] = BreakwaterParameters.Default with {
+      FollowSlope = 0f
+    }
+  };
+
   public static TheoryData<string> Sites { get; } = [
     .. ProvingSites.All.Select(static site => site.Name)
   ];
+
+  public static TheoryData<string, string> SitesAtControlEnds { get; } =
+    ProvingSiteTests.EverySiteAtEveryControlEnd();
 
   [Theory]
   [MemberData(nameof(ProvingSiteTests.Sites))]
@@ -72,6 +115,26 @@ public sealed class ProvingSiteTests {
   }
 
   [Theory]
+  [MemberData(nameof(ProvingSiteTests.SitesAtControlEnds))]
+  public void Lay_SiteAtAControlEnd_KeepsTheInvariantsAndLeavesNoHole(string name, string end) {
+    var site = ProvingSites.Named(name);
+    var shapes = FixtureStones.For(site.Stones);
+    var parameters = ProvingSiteTests.ControlEnds[end];
+    var result = BreakwaterLayout.Lay(site.Outline, shapes, parameters, GroundFixture.Host);
+
+    // Whatever the verdict: a site over the guard at the default may lay at a lower density.
+    Assert.Null(LayoutInvariants.Breach(site.Outline, result, shapes, parameters));
+
+    if (result.Verdict is LayoutVerdict.Laid) {
+      Assert.InRange(
+        LayoutInvariants.Barest(site.Outline, result, shapes, parameters).Rooms,
+        0f,
+        1.3f
+      );
+    }
+  }
+
+  [Theory]
   [MemberData(nameof(ProvingSiteTests.Sites))]
   public void Lay_Site_KeepsTheBrickBond(string name) {
     var site = ProvingSites.Named(name);
@@ -121,5 +184,17 @@ public sealed class ProvingSiteTests {
       name,
       LayoutPicture.Render(site.Outline, result.ToeEdges, ("laid", footprints))
     );
+  }
+
+  private static TheoryData<string, string> EverySiteAtEveryControlEnd() {
+    var data = new TheoryData<string, string>();
+
+    foreach (var site in ProvingSites.All) {
+      foreach (var end in ProvingSiteTests.ControlEnds.Keys) {
+        data.Add(site.Name, end);
+      }
+    }
+
+    return data;
   }
 }

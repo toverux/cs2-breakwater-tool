@@ -186,7 +186,7 @@ public sealed class LayoutInputTests {
   public void Lay_LongDiagonal_KeepsItsFieldUnderTheCap() {
     var result = GroundFixture.Layout(ProvingSites.Named("long-diagonal"));
 
-    Assert.InRange(result.FieldCells, 1, ToeField.Cap);
+    Assert.InRange(result.FieldCells, 1, FieldGrid.Cap);
   }
 
   [Fact]

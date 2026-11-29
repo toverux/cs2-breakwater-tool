@@ -36,6 +36,7 @@ record BreakwaterTool.BreakwaterParameters
   BreakwaterTool.BreakwaterParameters <Clone>$()
   System.Boolean Equals(BreakwaterTool.BreakwaterParameters? other)
   System.Boolean Equals(System.Object? obj)
+  System.Boolean HasFlushEnds { get; init; }
   System.Boolean IsLongAxisAcross { get; init; }
   System.Int32 GetHashCode()
   System.Int32 Layers { get; init; }
@@ -48,6 +49,7 @@ record BreakwaterTool.BreakwaterParameters
   System.Single Mixing { get; init; }
   System.Single RowRatio { get; init; }
   System.Single SizeTolerance { get; init; }
+  System.Single ToeCarry { get; init; }
   System.Single ToeShare { get; init; }
   System.Single Tumble { get; init; }
   System.Single TurnJitter { get; init; }

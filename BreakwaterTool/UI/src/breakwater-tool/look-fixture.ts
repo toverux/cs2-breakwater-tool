@@ -26,6 +26,8 @@ export function lookOf(
       Tumble: 0,
       ToeShare: 0.4,
       LevelHeight: 2,
+      ToeCarry: 30,
+      HasFlushEnds: 1,
       ...parameters
     },
     stones: [],

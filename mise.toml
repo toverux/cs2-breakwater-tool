@@ -238,6 +238,24 @@ raw = true
 lock = "BreakwaterTool:deploy"
 run = "dotnet publish BreakwaterTool/BreakwaterTool.csproj -p:PublishProfile=UpdatePublishedConfiguration"
 
+# JUDGING TASKS
+# =============
+
+[tasks."judging:compose"]
+description = "Deals a judging round's pictures into one folder per judge agent, their letters shuffled, and writes the round's key: the round's name as the argument (the bwt-judging skill)."
+raw = true
+run = "bun scripts/judging.ts compose"
+
+[tasks."judging:score"]
+description = "Reads a judging round's reports into each look's scores, means and guards, written to the round's scores.md: the round's name as the argument (the bwt-judging skill)."
+raw = true
+run = "bun scripts/judging.ts score"
+
+[tasks."judging:sheets"]
+description = "Draws a judging round's looks side by side, one contact sheet per site in the round's sheets/, with the judges' verdicts once scored: the round's name, then each look as <look>=<label> (the bwt-judging skill)."
+raw = true
+run = "bun scripts/judging.ts sheets"
+
 # LOCALIZATION TASKS
 # ==================
 
