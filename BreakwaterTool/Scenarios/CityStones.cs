@@ -30,44 +30,47 @@ internal static class CityStones {
   /// </summary>
   internal static Dictionary<Entity, Stone[]> ByRecord(World world) {
     var manager = world.EntityManager;
-    var prefabs = world.GetExistingSystemManaged<PrefabSystem>();
+    var name = CityStones.Names(world);
 
+    // Every stone, an object, has a prefab and a transform: the query requires them and drops none.
     using var query = manager.CreateEntityQuery(
       ComponentType.ReadOnly<StoneLink>(),
+      ComponentType.ReadOnly<PrefabRef>(),
+      ComponentType.ReadOnly<Transform>(),
       ComponentType.Exclude<Deleted>(),
       ComponentType.Exclude<Temp>()
     );
 
+    // [PERF] Read each component in bulk, in place of a read per stone and component.
     using var stones = query.ToEntityArray(Allocator.Temp);
+    using var links = query.ToComponentDataArray<StoneLink>(Allocator.Temp);
+    using var prefabs = query.ToComponentDataArray<PrefabRef>(Allocator.Temp);
+    using var transforms = query.ToComponentDataArray<Transform>(Allocator.Temp);
 
-    return stones.ToArray()
-      .GroupBy(stone => manager.GetComponentData<StoneLink>(stone).record)
-      .ToDictionary(
-        static record => record.Key,
-        record => record
-          .Select(stone => new Stone(
-              prefabs.GetPrefabName(manager.GetComponentData<PrefabRef>(stone).m_Prefab),
-              manager.GetComponentData<Transform>(stone),
-              manager.TryGetComponent<PseudoRandomSeed>(stone, out var seed)
-                ? seed.m_Seed
-                : (ushort) 0
-            )
-          )
-          .ToArray()
-      );
+    var byRecord = new Dictionary<Entity, List<Stone>>();
+
+    for (var i = 0; i < stones.Length; i++) {
+      var seed = manager.TryGetComponent<PseudoRandomSeed>(stones[i], out var random)
+        ? random.m_Seed
+        : (ushort) 0;
+
+      if (!byRecord.TryGetValue(links[i].record, out var linked)) {
+        byRecord[links[i].record] = linked = [];
+      }
+
+      linked.Add(new Stone(name(prefabs[i].m_Prefab), transforms[i], seed));
+    }
+
+    return byRecord.ToDictionary(static pair => pair.Key, static pair => pair.Value.ToArray());
   }
 
   /// <summary>
   /// The stones a plan lays, as a check compares them.
   /// </summary>
   internal static Stone[] Named(World world, IEnumerable<StoneState> stones) {
-    var prefabs = world.GetExistingSystemManaged<PrefabSystem>();
+    var name = CityStones.Names(world);
 
-    return [
-      .. stones.Select(stone =>
-        new Stone(prefabs.GetPrefabName(stone.Prefab), stone.Transform, stone.Seed)
-      )
-    ];
+    return [.. stones.Select(stone => new Stone(name(stone.Prefab), stone.Transform, stone.Seed))];
   }
 
   /// <summary>
@@ -113,6 +116,19 @@ internal static class CityStones {
       [.. tally.Where(static stone => stone.Value > 0).Select(static stone => stone.Key)],
       [.. tally.Where(static stone => stone.Value < 0).Select(static stone => stone.Key)]
     );
+  }
+
+  /// <summary>
+  /// The prefabs' names, each read from the game once: the game reads a name through a native call
+  /// that allocates it anew.
+  /// </summary>
+  private static Func<Entity, string> Names(World world) {
+    var prefabs = world.GetExistingSystemManaged<PrefabSystem>();
+    var names = new Dictionary<Entity, string>();
+
+    return prefab => names.TryGetValue(prefab, out var name)
+      ? name
+      : names[prefab] = prefabs.GetPrefabName(prefab);
   }
 }
 

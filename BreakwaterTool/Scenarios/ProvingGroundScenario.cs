@@ -1152,7 +1152,7 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
       throw new TestScenarioException($"{asset} did not load.");
     }
 
-    await this.WaitFrames(60);
+    await this.EndLoad();
   }
 
   /// <summary>

@@ -37,9 +37,21 @@ internal abstract class ModTestScenario : TestScenario {
   protected static readonly Hash128 Archipelago = Hash128.Parse("bf8036b291428535b986c757fda3e627");
 
   /// <summary>
+  /// The frames a scenario waits once a load or a change of the ground took, for the systems that
+  /// update every frame, the mod's among them, to update on it several times before a test reads
+  /// what they made of it.
+  /// </summary>
+  protected const int SettleFrames = 10;
+
+  /// <summary>
   /// The most frames <see cref="CameraOnAim"/> waits for the camera to look at its aim.
   /// </summary>
   private const int MostAimFrames = 600;
+
+  /// <summary>
+  /// The most frames <see cref="EndLoad"/> waits for a load to end after it returned.
+  /// </summary>
+  private const int MostLoadEndFrames = 60;
 
   /// <summary>
   /// How far off the frame's vertical middle line an aimed point may show, as a share of the
@@ -126,9 +138,35 @@ internal abstract class ModTestScenario : TestScenario {
       throw new TestScenarioException($"The new city on map {map} did not load.");
     }
 
-    // The load ends a few frames after it returns: the overlay goes, and the simulation takes its
-    // speed from the player's paused-after-loading setting, over any speed set before.
-    await this.WaitFrames(60);
+    await this.EndLoad();
+  }
+
+  /// <summary>
+  /// Waits for a load that returned to end, then for the systems to update a few times on what it
+  /// loaded, before a test reads it.
+  /// The load ends a few frames after it returns: the overlay goes, and the simulation takes its
+  /// speed from the player's paused-after-loading setting, over any speed set before.
+  /// </summary>
+  protected async Task EndLoad() {
+    var simulation = this.World.GetExistingSystemManaged<SimulationSystem>();
+
+    await this.WaitUntil(
+      () => !GameManager.instance.isGameLoading && !simulation.IsLoading,
+      ModTestScenario.MostLoadEndFrames
+    );
+
+    await this.WaitFrames(ModTestScenario.SettleFrames);
+  }
+
+  /// <summary>
+  /// Waits until a condition holds, checked once a frame, for at most some frames: a wait that ends
+  /// as soon as what it waits for shows, where a wait of fixed frames always takes its longest.
+  /// Only a change awaited ends one early: a check that nothing happened keeps its whole wait.
+  /// </summary>
+  protected async Task WaitUntil(Func<bool> condition, int mostFrames) {
+    for (var frames = 0; frames < mostFrames && !condition(); frames++) {
+      await this.WaitFrames(1);
+    }
   }
 
   /// <summary>

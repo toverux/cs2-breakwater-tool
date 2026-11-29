@@ -18,6 +18,11 @@ namespace BreakwaterTool.Scenarios;
 /// </summary>
 internal abstract class ProvingGroundTestScenario : ModTestScenario {
   /// <summary>
+  /// The most frames the sea takes to spread in from the map's edges to the open sea at its level.
+  /// </summary>
+  private const int MostSeaFrames = 2520;
+
+  /// <summary>
   /// Out at sea in the map's middle, the last place the sea reaches as it spreads in from the
   /// map's edges.
   /// </summary>
@@ -76,11 +81,14 @@ internal abstract class ProvingGroundTestScenario : ModTestScenario {
       throw new TestScenarioException("The new map did not load.");
     }
 
-    await this.WaitFrames(60);
+    await this.EndLoad();
 
+    // Apply writes the heights the game reads within its call (TerrainSystem.FinalizeTerrainData,
+    // in the decompile), so no condition shows the systems took them: the settle covers the
+    // cascades' render on the terrain's next update and the water's reaction on its next one.
     ProvingGroundLoader.Apply(this.World);
 
-    await this.WaitFrames(60);
+    await this.WaitFrames(ModTestScenario.SettleFrames);
 
     this.isGroundLoaded = true;
   }
@@ -126,11 +134,13 @@ internal abstract class ProvingGroundTestScenario : ModTestScenario {
 
     var depth = (float) Math.Max(seaLevel - ProvingGround.SeaFloor, 0);
 
-    await this.WaitFrames(120);
+    await this.WaitUntil(
+      () => math.abs(this.OpenSeaDepth() - depth) <= 1f,
+      ProvingGroundTestScenario.MostSeaFrames
+    );
 
-    for (var frame = 0; frame < 2400 && math.abs(this.OpenSeaDepth() - depth) > 1f; frame += 30) {
-      await this.WaitFrames();
-    }
+    // For the sun's shadows, and for a sea that stood at its level already and ended the wait.
+    await this.WaitFrames(ModTestScenario.SettleFrames);
 
     this.Check(
       math.abs(this.OpenSeaDepth() - depth) <= 1f,
