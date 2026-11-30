@@ -30,9 +30,9 @@ namespace BreakwaterTool.Breakwaters {
     // The layout's own time at each breakwater's last lay by the tool, in milliseconds.
     private readonly Dictionary<Entity, double> layoutCosts = [];
 
-    // The parameters a slider set ahead of the lay and their breakwater, null when none wait; when
-    // they were set, in real seconds, and the frames since.
-    private (Entity Record, BreakwaterParameters Parameters)? waiting;
+    // The look a slider set ahead of the lay and its breakwater, null when none waits; when it was
+    // set, in real seconds, and the frames since.
+    private (Entity Record, BreakwaterLook Look)? waiting;
 
     private float waitingSince;
 
@@ -47,14 +47,13 @@ namespace BreakwaterTool.Breakwaters {
       cost <= BreakwaterToolSystem.MostLiveLayoutCost;
 
     /// <summary>
-    /// Shows parameters a slider set on the picked breakwater, laid once the slider rests.
+    /// Shows the look a slider set on the picked breakwater, laid once the slider rests.
     /// </summary>
-    private void Wait(Entity record, BreakwaterParameters parameters) {
-      this.waiting = (record, parameters);
+    private void Wait(Entity record, BreakwaterLook look) {
+      this.waiting = (record, look);
       this.waitingSince = UnityEngine.Time.realtimeSinceStartup;
       this.waitingFrames = 0;
-      this.Parameters = parameters;
-      this.LookRevision++;
+      this.ShowLook(look);
     }
 
     /// <summary>
@@ -107,12 +106,11 @@ namespace BreakwaterTool.Breakwaters {
       }
 
       this.waiting = null;
-      this.breakwaters.Edit(waiting.Record, new BreakwaterChange(Parameters: waiting.Parameters));
+      this.breakwaters.Edit(waiting.Record, new BreakwaterChange(Look: waiting.Look));
     }
 
     /// <summary>
-    /// An edit of a breakwater, with the parameters a slider left waiting on it where the edit sets
-    /// none.
+    /// An edit of a breakwater, with the look a slider left waiting on it where the edit sets none.
     /// </summary>
     private BreakwaterChange TakeWaiting(Entity record, BreakwaterChange change) {
       if (this.waiting is not {} waiting || waiting.Record != record) {
@@ -122,7 +120,7 @@ namespace BreakwaterTool.Breakwaters {
       this.waiting = null;
 
       return change with {
-        Parameters = change.Parameters ?? waiting.Parameters
+        Look = change.Look ?? waiting.Look
       };
     }
   }

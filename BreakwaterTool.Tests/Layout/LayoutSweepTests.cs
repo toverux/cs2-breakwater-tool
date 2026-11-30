@@ -320,7 +320,7 @@ public sealed class LayoutSweepTests {
     internal required ILayoutHost Host { get; init; }
 
     internal LayoutResult Lay(int layers, IReadOnlyList<bool>? toe = null) =>
-      BreakwaterLayout.Lay(
+      CustomLayout.Lay(
         this.Outline,
         this.Stones,
         this.Parameters with {

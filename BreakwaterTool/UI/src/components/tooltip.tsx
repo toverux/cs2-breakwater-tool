@@ -1,5 +1,13 @@
 import type { BalloonAlignment, BalloonDirection, BalloonTheme } from 'cs2/ui';
-import { type ReactElement, type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
+import {
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useMemo,
+  useRef,
+  useState
+} from 'react';
 import {
   AnchoredBalloon,
   type BalloonUiTarget,
@@ -26,6 +34,11 @@ export interface TooltipProps {
    * Applied to the balloon, not to the anchor.
    */
   readonly className?: string | undefined;
+  /**
+   * The element the balloon opens beside, the children's own by default; the pointer still opens it
+   * on the children.
+   */
+  readonly anchorRef?: RefObject<HTMLElement | null> | undefined;
   readonly children: ReactElement;
 }
 
@@ -54,6 +67,7 @@ export function Tooltip({
   delayTime,
   theme = vanillaTooltipTheme,
   className,
+  anchorRef,
   children
 }: Readonly<TooltipProps>): ReactElement {
   // Hidden by a wheel notch, or kept from opening by one, until the next mouse movement: a scroll
@@ -133,7 +147,7 @@ export function Tooltip({
       theme={theme}
       delayTime={state.isHeldClosed ? 0 : delayTime}
       className={className}
-      anchorElRef={anchorElRef}>
+      anchorElRef={anchorRef ?? anchorElRef}>
       <DOMNodeModifier ref={setAnchorEl}>{children}</DOMNodeModifier>
     </AnchoredBalloon>
   );

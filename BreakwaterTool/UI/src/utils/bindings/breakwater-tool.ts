@@ -16,28 +16,75 @@ const canRevert$ = lazyBindValue<boolean>(GROUP, 'canRevert', false);
 const editorOptionOff$ = lazyBindValue<string>(GROUP, 'editorOptionOff', '');
 
 /**
- * A layout parameter's name, C# `BreakwaterParameters`' property names; each travels as a number, a
- * flag as 0 or 1.
+ * The unit a slider shows its value in, C# `ControlUnit`; a percentage shows a value of 1 as 100 %.
  */
-export type ParameterName =
-  | 'Density'
-  | 'Embed'
-  | 'Irregularity'
-  | 'Seed'
-  | 'RowRatio'
-  | 'LevelTops'
-  | 'IsLongAxisAcross'
-  | 'FollowSlope'
-  | 'TurnJitter'
-  | 'SizeTolerance'
-  | 'Mixing'
-  | 'Layers'
-  | 'UnderLayerDepth'
-  | 'Tumble'
-  | 'ToeShare'
-  | 'LevelHeight'
-  | 'ToeCarry'
-  | 'HasFlushEnds';
+export type ControlUnit = 'Percent' | 'Degrees' | 'Metres';
+
+/**
+ * A value a choice takes, under the id its locale keys carry.
+ */
+export interface ControlOption {
+  readonly id: string;
+
+  readonly value: number;
+}
+
+/**
+ * A control a style declares, C# `StyleControl`: a slider, or a choice where it lists options. Its
+ * value travels as a number, a flag as 0 or 1.
+ */
+export interface StyleControl {
+  /**
+   * Its id within its style, which its locale keys carry.
+   */
+  readonly id: string;
+
+  readonly isAdvanced: boolean;
+
+  /**
+   * The range its slider shows, and what a move of the slider snaps to.
+   */
+  readonly from: number;
+
+  readonly to: number;
+
+  readonly step: number;
+
+  readonly unit: ControlUnit;
+
+  readonly options: readonly ControlOption[];
+
+  /**
+   * The control of the same style whose value must be above `needsAbove` for this one to show;
+   * empty when it always shows.
+   */
+  readonly needs: string;
+
+  readonly needsAbove: number;
+}
+
+/**
+ * A style as it declares itself, C# `StyleDefinition`: the panel draws any style from it.
+ */
+export interface Style {
+  /**
+   * Its id, which its locale keys carry.
+   */
+  readonly id: string;
+
+  /**
+   * Whether its player chooses its stones, as in Custom; a curated style names its own.
+   */
+  readonly hasStoneChoice: boolean;
+
+  readonly controls: readonly StyleControl[];
+}
+
+export interface ControlValue {
+  readonly id: string;
+
+  readonly value: number;
+}
 
 /**
  * A chosen prefab as the Stones row shows it, C# `StoneVerdict`.
@@ -71,14 +118,21 @@ export interface Stone {
  * The look the panel shows, C# `LookView`: the picked breakwater's, or what the next one takes.
  */
 export interface Look {
-  readonly parameters: Readonly<Record<ParameterName, number>>;
-
-  readonly stones: readonly Stone[];
-
   /**
-   * The built-in style the look is, or empty.
+   * The id of its style, which the styles may not list: a breakwater saved by another version of
+   * the mod can hold one this version does not know.
    */
   readonly style: string;
+
+  /**
+   * A value for each control its style declares.
+   */
+  readonly values: readonly ControlValue[];
+
+  /**
+   * The chosen stones, none for a style that names its own.
+   */
+  readonly stones: readonly Stone[];
 }
 
 /**
@@ -91,7 +145,7 @@ const NO_ENTITY: Entity = { index: 0, version: 0 };
 
 const look$ = lazyBindValue<Look | null>(GROUP, 'look', null);
 
-const styles$ = lazyBindValue<readonly string[]>(GROUP, 'styles', []);
+const styles$ = lazyBindValue<readonly Style[]>(GROUP, 'styles', []);
 
 const isOutdated$ = lazyBindValue<boolean>(GROUP, 'isOutdated', false);
 
@@ -136,10 +190,17 @@ export function useLook(): Look | null {
 }
 
 /**
- * The names of the built-in styles, which their locale keys carry.
+ * The styles the tool offers, in the order it lists them.
  */
-export function useStyles(): readonly string[] {
+export function useStyles(): readonly Style[] {
   return useValue(styles$());
+}
+
+/**
+ * The value a look holds of a control, or undefined where it holds none.
+ */
+export function valueOf(look: Look, control: string): number | undefined {
+  return look.values.find(held => held.id == control)?.value;
 }
 
 /**
@@ -163,17 +224,18 @@ export function useStonesHint(): StonesHint {
 }
 
 /**
- * Sets one layout parameter, which lays the picked breakwater again.
+ * Sets one control of the look's style, which lays the picked breakwater again.
  */
-export function setParameter(name: ParameterName, value: number): void {
-  trigger(GROUP, 'setParameter', name, value);
+export function setControl(id: string, value: number): void {
+  trigger(GROUP, 'setControl', id, value);
 }
 
 /**
- * Fills the parameters from a built-in style, and the stones while they are still a style's own.
+ * Switches the look to a style: a curated one comes with its stones and its defaults and lays the
+ * picked breakwater again, and Custom keeps every stone where it is.
  */
-export function applyStyle(name: string): void {
-  trigger(GROUP, 'applyStyle', name);
+export function setStyle(id: string): void {
+  trigger(GROUP, 'setStyle', id);
 }
 
 export function removeStone(prefab: Entity): void {

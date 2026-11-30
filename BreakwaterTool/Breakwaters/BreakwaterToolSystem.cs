@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using BreakwaterTool.Gestures;
 using BreakwaterTool.Layout;
+using BreakwaterTool.Styles;
 using Game;
 using Game.Audio;
 using Game.Common;
@@ -188,11 +189,9 @@ namespace BreakwaterTool.Breakwaters {
 
       this.Settle(why, snapshot.Record);
 
-      // Put back as picked, the breakwater has nothing left to revert until its next edit, and its
-      // stones are a style's as a pick reads them.
+      // Put back as picked, the breakwater has nothing left to revert until its next edit.
       if (why is null) {
         this.snapshot = null;
-        this.ReadStyleStones();
       }
 
       this.PlaySound(static sounds => sounds.m_PolygonToolRemovePointSound);
@@ -251,7 +250,7 @@ namespace BreakwaterTool.Breakwaters {
         return true;
       }
 
-      return this.IsActive && this.TakeOffer(prefab);
+      return this.IsActive && this.CanChooseStones && this.TakeOffer(prefab);
     }
 
     public override void InitializeRaycast() {
@@ -387,6 +386,8 @@ namespace BreakwaterTool.Breakwaters {
         this.snapshot = null;
       }
 
+      this.LeaveUnknownLook();
+
       switch (gesture.Kind) {
         case GestureKind.PointAdded:
           this.PlaySound(static sounds => sounds.m_PolygonToolDropPointSound);
@@ -446,12 +447,7 @@ namespace BreakwaterTool.Breakwaters {
     private void Create(float2[] polygon) {
       var watch = Stopwatch.StartNew();
       var why = this.breakwaters.Create(
-        new BreakwaterState(
-          polygon,
-          [.. this.choice],
-          this.Parameters,
-          StoneProtectionKind.Anarchy
-        ),
+        new BreakwaterState(polygon, this.Look, StoneProtectionKind.Anarchy),
         out var record
       );
 
@@ -488,8 +484,7 @@ namespace BreakwaterTool.Breakwaters {
       }
 
       this.snapshot = null;
-      this.ShowLook(state);
-      this.ReadStyleStones();
+      this.ShowLook(state.Look);
       this.isOutdatedDue = true;
 
       return state;
@@ -502,6 +497,18 @@ namespace BreakwaterTool.Breakwaters {
       this.Refusal = null;
       this.IsOutdated = false;
       this.LookRevision++;
+      this.LeaveUnknownLook();
+    }
+
+    /// <summary>
+    /// With no breakwater picked, the look is what the next one drawn takes: one of a style this
+    /// build does not know, left by the breakwater picked before, gives way to the default style's,
+    /// which can be laid.
+    /// </summary>
+    private void LeaveUnknownLook() {
+      if (this.gestures.Picked is null && BreakwaterStyles.Find(this.Look.Style) is null) {
+        this.ShowLook(BreakwaterStyles.Default.Defaults);
+      }
     }
 
     private void Reshape(Entity record, float2[] polygon, bool[]? toeEdges) {
@@ -548,7 +555,7 @@ namespace BreakwaterTool.Breakwaters {
       // The panel shows what the record holds, whatever the edit asked for.
       if (this.breakwaters.Read(record) is {} state) {
         this.gestures.Edit(record, state.Polygon, state.Toe);
-        this.ShowLook(state);
+        this.ShowLook(state.Look);
       }
 
       this.isOutdatedDue = true;
@@ -643,7 +650,7 @@ namespace BreakwaterTool.Breakwaters {
     /// The toe edges the layout chooses for an outline on the ground as it is this frame.
     /// </summary>
     private bool[] ChooseToe(IReadOnlyList<float2> outline) =>
-      BreakwaterLayout.ToeEdges(outline, new GameLayoutHost(this.heights), this.Parameters);
+      BreakwaterLayout.ToeEdges(outline, new GameLayoutHost(this.heights), this.resolved);
 
     private float HeightAt(float2 xz) =>
       TerrainUtils.SampleHeight(ref this.heights, new float3(xz.x, 0f, xz.y));

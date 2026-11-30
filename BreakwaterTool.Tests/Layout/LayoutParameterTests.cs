@@ -72,56 +72,56 @@ public sealed class LayoutParameterTests {
   /// <summary>
   /// A picture's name and what moves from the defaults in it, on the wide revetment.
   /// </summary>
-  private static readonly Dictionary<string, BreakwaterParameters> Looks = new() {
-    ["look-default"] = BreakwaterParameters.Default,
-    ["look-density-low"] = BreakwaterParameters.Default with {
+  private static readonly Dictionary<string, BreakwaterParameters> Pictured = new() {
+    ["Custom-default"] = BreakwaterParameters.Default,
+    ["Custom-density-low"] = BreakwaterParameters.Default with {
       Density = 1f
     },
-    ["look-density-high"] = BreakwaterParameters.Default with {
+    ["Custom-density-high"] = BreakwaterParameters.Default with {
       Density = 3f
     },
-    ["look-row-ratio"] = BreakwaterParameters.Default with {
+    ["Custom-row-ratio"] = BreakwaterParameters.Default with {
       RowRatio = 1.5f
     },
-    ["look-irregularity"] = BreakwaterParameters.Default with {
+    ["Custom-irregularity"] = BreakwaterParameters.Default with {
       Irregularity = 0.4f
     },
-    ["look-reshuffled"] = BreakwaterParameters.Default with {
+    ["Custom-reshuffled"] = BreakwaterParameters.Default with {
       Seed = 2
     },
-    ["look-long-axis-across"] = BreakwaterParameters.Default with {
+    ["Custom-long-axis-across"] = BreakwaterParameters.Default with {
       IsLongAxisAcross = true
     },
-    ["look-turn-jitter"] = BreakwaterParameters.Default with {
+    ["Custom-turn-jitter"] = BreakwaterParameters.Default with {
       TurnJitter = 180f
     },
-    ["look-size-tolerance"] = BreakwaterParameters.Default with {
+    ["Custom-size-tolerance"] = BreakwaterParameters.Default with {
       SizeTolerance = 100f
     },
-    ["look-mixing"] = BreakwaterParameters.Default with {
+    ["Custom-mixing"] = BreakwaterParameters.Default with {
       Mixing = 1f
     },
-    ["look-two-layers"] = BreakwaterParameters.Default with {
+    ["Custom-two-layers"] = BreakwaterParameters.Default with {
       Layers = 2
     },
-    ["look-tumble"] = BreakwaterParameters.Default with {
+    ["Custom-tumble"] = BreakwaterParameters.Default with {
       Tumble = 0.35f
     },
-    ["look-toe-share"] = BreakwaterParameters.Default with {
+    ["Custom-toe-share"] = BreakwaterParameters.Default with {
       ToeShare = 0.6f
     },
-    ["look-level-height"] = BreakwaterParameters.Default with {
+    ["Custom-level-height"] = BreakwaterParameters.Default with {
       LevelHeight = 20f
     },
-    ["look-toe-carry"] = BreakwaterParameters.Default with {
+    ["Custom-toe-carry"] = BreakwaterParameters.Default with {
       ToeCarry = 100f
     },
-    ["look-flush-ends"] = BreakwaterParameters.Default with {
+    ["Custom-flush-ends"] = BreakwaterParameters.Default with {
       HasFlushEnds = false
     }
   };
 
-  public static TheoryData<string> Pictures { get; } = [.. LayoutParameterTests.Looks.Keys];
+  public static TheoryData<string> Pictures { get; } = [.. LayoutParameterTests.Pictured.Keys];
 
   [Theory]
   [InlineData(1f)]
@@ -324,7 +324,7 @@ public sealed class LayoutParameterTests {
   // The median itself is always laid.
   [InlineData(0f, new[] { 0, 1, 2, 3, 4, 5, 7 })]
   public void Lay_SizeTolerance_LeavesOutTheStonesTooFarFromTheMedian(float tolerance, int[] left) {
-    var result = BreakwaterLayout.Lay(
+    var result = CustomLayout.Lay(
       LayoutParameterTests.Wide,
       FixtureStones.Boulders,
       BreakwaterParameters.Default with {
@@ -635,7 +635,7 @@ public sealed class LayoutParameterTests {
     // The crest and the left side, where the heights would take the bottom edge.
     bool[] given = [false, false, true, true];
 
-    var result = BreakwaterLayout.Lay(
+    var result = CustomLayout.Lay(
       LayoutParameterTests.Revetment,
       [LayoutParameterTests.Box],
       LayoutParameterTests.Straight,
@@ -659,7 +659,7 @@ public sealed class LayoutParameterTests {
   [InlineData(new[] { true, true, true })]
   [InlineData(new[] { true, true, true, true, true })]
   public void Lay_ToeEdgesWithNoToeOrOfAnotherCount_LeavesTheChoiceToTheHeights(bool[] given) {
-    var result = BreakwaterLayout.Lay(
+    var result = CustomLayout.Lay(
       LayoutParameterTests.Revetment,
       [LayoutParameterTests.Box],
       LayoutParameterTests.Straight,
@@ -670,37 +670,14 @@ public sealed class LayoutParameterTests {
     Assert.Equal([true, false, false, false], result.ToeEdges);
   }
 
-  [Fact]
-  public void Styles_EachOne_IsNamedOnceAndLaysTheRevetment() {
-    Assert.Contains(BreakwaterStyles.Default, BreakwaterStyles.Names);
-    Assert.Equal(BreakwaterStyles.Names.Distinct(), BreakwaterStyles.Names);
-
-    Assert.All(
-      BreakwaterStyles.All,
-      static style => {
-        Assert.Null(style.Parameters.Validate());
-        Assert.NotEmpty(style.Stones);
-
-        var result = BreakwaterLayout.Lay(
-          LayoutParameterTests.Revetment,
-          FixtureStones.Boulders,
-          style.Parameters,
-          LayoutParameterTests.Slope
-        );
-
-        Assert.Equal(LayoutVerdict.Laid, result.Verdict);
-      }
-    );
-  }
-
   [Theory]
   [MemberData(nameof(LayoutParameterTests.Pictures))]
-  public void Lay_Look_MatchesItsApprovedPicture(string name) {
-    var parameters = LayoutParameterTests.Looks[name];
+  public void Lay_Parameters_MatchTheirApprovedPicture(string name) {
+    var parameters = LayoutParameterTests.Pictured[name];
 
     var outline = LayoutParameterTests.Wide;
 
-    var result = BreakwaterLayout.Lay(
+    var result = CustomLayout.Lay(
       outline,
       FixtureStones.Boulders,
       parameters,
@@ -710,7 +687,7 @@ public sealed class LayoutParameterTests {
     Assert.Equal(LayoutVerdict.Laid, result.Verdict);
 
     // The second layer's stones follow the first's, which a single layer lays alike.
-    var first = BreakwaterLayout.Lay(
+    var first = CustomLayout.Lay(
         outline,
         FixtureStones.Boulders,
         parameters with {
@@ -787,7 +764,7 @@ public sealed class LayoutParameterTests {
     LayoutParameterTests.Lay(LayoutParameterTests.Revetment, parameters);
 
   private static LayoutResult Lay(float2[] outline, BreakwaterParameters parameters) =>
-    BreakwaterLayout.Lay(
+    CustomLayout.Lay(
       outline,
       [LayoutParameterTests.Box],
       parameters,
@@ -798,7 +775,7 @@ public sealed class LayoutParameterTests {
   /// The revetment laid with the two boxes, which differ by their height alone.
   /// </summary>
   private static LayoutResult LayMixed(float levelTops, float mixing = 1f) =>
-    BreakwaterLayout.Lay(
+    CustomLayout.Lay(
       LayoutParameterTests.Revetment,
       [LayoutParameterTests.Box, LayoutParameterTests.Tall],
       LayoutParameterTests.Straight with {

@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using BreakwaterTool.Breakwaters;
 using BreakwaterTool.Layout;
 using BreakwaterTool.Scenarios.Ground;
+using BreakwaterTool.Styles;
 using BreakwaterTool.Systems;
 using Colossal;
 using Colossal.IO.AssetDatabase;
@@ -78,6 +79,19 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
   private const string ApiSite = "api";
 
   /// <summary>
+  /// The name of the breakwater the API story leaves on its style among the laid sites.
+  /// </summary>
+  private const string StyledSite = "styled";
+
+  /// <summary>
+  /// A style's id no build knows, and a control it would declare, as a save from a later build
+  /// holds them.
+  /// </summary>
+  private const string LaterStyle = "FromALaterBuild";
+
+  private const string LaterControl = "Later";
+
+  /// <summary>
   /// The toe the API story picks on <see cref="ApiOutline"/>: its first edge alone.
   /// </summary>
   private static readonly bool[] ApiToe = [true, false, false, false];
@@ -105,19 +119,40 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
   private static float2[] GoneOutline => ProvingGroundScenario.Inland(1600f);
 
   /// <summary>
-  /// Where the API story lays a built-in style, tumbled, then with the toe rule's parameters.
+  /// Where the API story lays a breakwater by a style, then switches it to Custom.
   /// </summary>
   private static float2[] ApiOutline => ProvingGroundScenario.Inland(2000f);
 
   /// <summary>
-  /// The parameters the API story ends on, which the saves keep.
+  /// Where the API story lays the breakwater it leaves on its style.
   /// </summary>
-  private static BreakwaterParameters ApiParameters =>
-    BreakwaterParameters.Default with {
-      Tumble = 0.2f,
-      ToeShare = 0.6f,
-      LevelHeight = 0.5f
+  private static float2[] StyledOutline => ProvingGroundScenario.Inland(2400f);
+
+  /// <summary>
+  /// The default style off its defaults, an advanced control among them: what the API story lays
+  /// by, and what the saves keep of the breakwater left on its style.
+  /// </summary>
+  private static BreakwaterLook StyledLook =>
+    BreakwaterStyles.Default.Defaults
+      .With(RockArmour.Roughness, 0.5f)
+      .With(RockArmour.Variety, 0.8f)
+      .With(RockArmour.Slope, 0.5f) with {
+      Seed = 7
     };
+
+  /// <summary>
+  /// The Custom look the API story ends on, which the saves keep: the default style's stones, by
+  /// the toe rule's parameters.
+  /// </summary>
+  private static BreakwaterLook ApiLook =>
+    BreakwaterLook.Custom(
+      BreakwaterSystem.DebugDefaultStones,
+      BreakwaterParameters.Default with {
+        Tumble = 0.2f,
+        ToeShare = 0.6f,
+        LevelHeight = 0.5f
+      }
+    );
 
   protected override Task OnPrepare() {
     this.userLastSave = GameManager.instance.settings.userState.lastSaveGameMetadata;
@@ -265,7 +300,7 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
     await this.EnsureGround();
 
     (string Choice, IReadOnlyList<StoneShape> Fixtures)[] choices = [
-      ("BoulderRandom01", FixtureStones.Boulders), ("CratePile01", FixtureStones.Crates)
+      (FixtureStones.Boulder, FixtureStones.Boulders), (FixtureStones.Crate, FixtureStones.Crates)
     ];
 
     foreach (var (choice, fixtures) in choices) {
@@ -311,19 +346,13 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
     var site = ProvingGroundScenario.Control;
     var outline = ProvingGroundScenario.ControlOutline;
 
-    var record = await this.Lay(
-      "control",
-      outline,
-      ProvingGroundScenario.Prefabs(site.Stones),
-      site.Parameters
-    );
+    var record = await this.Lay("control", outline, ProvingGroundScenario.Look(site));
 
     // On the same outline, a prop the game neither hides nor re-seats, which needs no protection.
     var inert = await this.Lay(
       ProvingGroundScenario.InertProp,
       outline,
-      BreakwaterSystem.DebugPrefabs(ProvingGroundScenario.InertProp),
-      site.Parameters
+      BreakwaterLook.Custom(BreakwaterSystem.DebugPrefabs(ProvingGroundScenario.InertProp))
     );
 
     var laid = this.expected[record].Length;
@@ -390,11 +419,7 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
         continue;
       }
 
-      var outcome = BreakwaterApi.Create(
-        site.Outline,
-        ProvingGroundScenario.Prefabs(site.Stones),
-        site.Parameters
-      );
+      var outcome = BreakwaterApi.Create(site.Outline, ProvingGroundScenario.Look(site));
 
       this.Check(
         outcome.Breakwater == Entity.Null && outcome.WhyNothing is not null,
@@ -466,18 +491,19 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
 
     var jettySite = ProvingSites.Named("jetty");
     var jetty = this.records[jettySite.Name];
+    var jettyLook = ProvingGroundScenario.Look(jettySite);
     var info = BreakwaterApi.Read(jetty);
 
     this.Check(
       info is not null &&
       info.Polygon.SequenceEqual(jettySite.Outline) &&
-      info.Parameters == jettySite.Parameters &&
+      info.Look == jettyLook &&
       info.Stones.Length == this.expected[jetty].Length,
       $"Read gives the jetty as laid: {info?.Polygon.Length} points, {info?.Stones.Length} stones."
     );
 
     // A stone moved by hand before the snapshot: only the snapshot's own stones hold it after the
-    // revert, and no fresh lay of the jetty's parameters does.
+    // revert, and no fresh lay of the jetty's look does.
     var manager = this.World.EntityManager;
     var nudgedStone = BreakwaterApi.Read(jetty)!.Stones[0];
     var nudged = manager.GetComponentData<Transform>(nudgedStone);
@@ -495,7 +521,7 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
     this.Check(
       BreakwaterApi.Edit(
         jetty,
-        parameters: jettySite.Parameters with {
+        look: jettyLook with {
           Seed = 2
         }
       ) is null,
@@ -514,8 +540,8 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
     this.CheckCity("Reverted to its snapshot, the jetty has its stone moved by hand");
 
     this.Check(
-      BreakwaterApi.Read(jetty)?.Parameters == jettySite.Parameters,
-      "Reverted, the jetty reads its parameters as at the snapshot."
+      BreakwaterApi.Read(jetty)?.Look == jettyLook,
+      "Reverted, the jetty reads its look as at the snapshot."
     );
 
     // A player's hand: a whole breakwater bulldozed stone by stone, as the bulldozer deletes, and
@@ -557,10 +583,14 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
     var cornerToeSite = ProvingSites.Named("corner-toe");
     var cornerToe = this.records[cornerToeSite.Name];
     var unprotectable = BreakwaterSystem.DebugPrefabs(ProvingGroundScenario.UnprotectableProp);
-    var crates = ProvingGroundScenario.Prefabs(cornerToeSite.Stones);
+    var crates = ProvingGroundScenario.Look(cornerToeSite);
+
+    var mixed = crates with {
+      StonePrefabs = [.. crates.StonePrefabs, .. unprotectable]
+    };
 
     this.Check(
-      BreakwaterApi.Edit(cornerToe, stonePrefabs: [.. crates, .. unprotectable]) is null &&
+      BreakwaterApi.Edit(cornerToe, look: mixed) is null &&
       BreakwaterSystem.DebugLastLayout()
         .Contains($"unprotectable [{ProvingGroundScenario.UnprotectableProp}]"),
       $"Choosing {ProvingGroundScenario.UnprotectableProp} beside the crates, the corner-toe " +
@@ -574,8 +604,12 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
       $"Edited to choose {ProvingGroundScenario.UnprotectableProp} too, the corner-toe"
     );
 
-    var alone = BreakwaterApi.Create(cornerToeSite.Outline, unprotectable);
-    var car = BreakwaterApi.Create(cornerToeSite.Outline, [ProvingGroundScenario.Car(this.World)]);
+    var alone = BreakwaterApi.Create(cornerToeSite.Outline, BreakwaterLook.Custom(unprotectable));
+
+    var car = BreakwaterApi.Create(
+      cornerToeSite.Outline,
+      BreakwaterLook.Custom([ProvingGroundScenario.Car(this.World)])
+    );
 
     this.Check(
       alone.Breakwater == Entity.Null && alone.WhyNothing is not null,
@@ -604,8 +638,7 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
     await LateCallSystem.Call(() =>
       outcome = BreakwaterApi.Create(
         nearGuardSite.Outline,
-        ProvingGroundScenario.Prefabs(nearGuardSite.Stones),
-        nearGuardSite.Parameters
+        ProvingGroundScenario.Look(nearGuardSite)
       )
     );
 
@@ -626,52 +659,77 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
     await this.Finish();
   }
 
+  /// <summary>
+  /// A breakwater laid and edited by a style's id and its control values, switched to Custom with
+  /// every stone where it was, then edited by Custom's parameters and a picked toe; and another
+  /// left on its style, off its defaults, for the saves to keep.
+  /// </summary>
   [Test]
   [UsedImplicitly]
-  private async Task Api_LaysAStyleWithItsParametersAndAPickedToe() {
+  private async Task Api_LaysByAStyleThenSwitchesItToCustom() {
     await this.EnsureGround();
 
-    var style = BreakwaterApi.Style(BreakwaterStyles.Default);
+    var listed = BreakwaterApi.Styles;
 
     this.Check(
-      style is { StonePrefabs.Length: > 0 } && BreakwaterApi.Styles.Contains(style.Name),
-      $"The API lists the {BreakwaterStyles.Default} style and gives its " +
-      $"{style?.StonePrefabs.Length ?? 0} stones."
+      listed.Select(static style => style.Id)
+        .SequenceEqual(BreakwaterStyles.All.Select(static style => style.Id)) &&
+      listed.All(static style => style.Controls.Count > 0),
+      "The API lists the styles, each with its controls: " +
+      $"{string.Join(", ", listed.Select(static style => $"{style.Id} ({style.Controls.Count})"))}."
     );
 
-    if (style is null) {
-      await this.Finish();
+    var styled = ProvingGroundScenario.StyledLook;
 
-      return;
-    }
-
-    var tumbled = style.Parameters with {
-      Tumble = 0.35f
-    };
+    await this.Lay(ProvingGroundScenario.StyledSite, ProvingGroundScenario.StyledOutline, styled);
 
     var record = await this.Lay(
       ProvingGroundScenario.ApiSite,
       ProvingGroundScenario.ApiOutline,
-      style.StonePrefabs,
-      tumbled
+      styled
     );
 
-    this.CheckApiRead(record, tumbled, null, "Created from the style, tumbled");
-    this.CheckCity("Created through the API from the style, tumbled");
+    this.CheckApiRead(record, styled, null, "Created by a style and its control values");
+    this.CheckCity("Created through the API by a style and its control values");
+
+    var spaced = styled.With(StyleDefinition.Density, 0.5f);
+
+    await this.EditApi(record, [], spaced, "Given another value of a control");
+    this.CheckApiRead(record, spaced, null, "Given another value of a control");
+
+    // Custom takes what the style resolves to and lays nothing: the same entities stand, and they
+    // are what Custom's look would lay.
+    var stones = BreakwaterApi.Read(record)?.Stones ?? [];
+    var why = BreakwaterApi.SwitchToCustom(record);
+
+    await this.WaitFrames(2);
+
+    var custom = BreakwaterApi.Read(record);
+
+    this.Check(
+      why is null &&
+      stones.Length > 0 &&
+      custom is { Look.Style: CustomStyle.Id, Look.StonePrefabs.Count: > 0 } &&
+      custom.Stones.SequenceEqual(stones),
+      $"Switched to Custom, the breakwater keeps its {stones.Length} stones as they are: " +
+      $"{why ?? "switched"}, style {custom?.Look.Style}, {custom?.Stones.Length} stones."
+    );
+
+    this.Expect(record);
+    this.CheckCity("Switched to Custom, whose look lays the stones that stand");
 
     var toe = ProvingGroundScenario.ApiToe;
-    var parameters = ProvingGroundScenario.ApiParameters;
+    var tuned = ProvingGroundScenario.ApiLook;
 
     await this.EditApi(record, toe, null, "Given a toe through the API");
-    this.CheckApiRead(record, tumbled, toe, "Given a toe");
 
     // The layout chooses the toe again, by the toe rule's parameters.
-    await this.EditApi(record, [], parameters, "Given the toe rule's parameters and no toe");
-    this.CheckApiRead(record, parameters, null, "Given the toe rule's parameters and no toe");
+    await this.EditApi(record, [], tuned, "Given the toe rule's parameters and no toe");
+    this.CheckApiRead(record, tuned, null, "Given the toe rule's parameters and no toe");
 
     // The saves keep it so.
     await this.EditApi(record, toe, null, "Given the toe again");
-    this.CheckApiRead(record, parameters, toe, "Given the toe again");
+    this.CheckApiRead(record, tuned, toe, "Given the toe again");
 
     await this.Finish();
   }
@@ -712,9 +770,28 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
     var gone = await this.Lay(
       ProvingGroundScenario.GoneStone,
       goneOutline,
-      [prefabs.GetEntity(goneStone)],
-      BreakwaterParameters.Default
+      BreakwaterLook.Custom([prefabs.GetEntity(goneStone)])
     );
+
+    // A breakwater of a style the next load will not know, as a save from a later build holds one:
+    // the one left on its style, read first as the saves kept it.
+    var unknown = ProvingGroundScenario.At(ProvingGroundScenario.StyledOutline);
+
+    this.CheckApiRead(
+      unknown,
+      ProvingGroundScenario.StyledLook,
+      null,
+      "A city started from the saved map keeps a breakwater's style and its control values:"
+    );
+
+    var manager = this.World.EntityManager;
+    var later = manager.GetComponentData<BreakwaterRecord>(unknown);
+
+    later.style = BreakwaterRecord.Text(ProvingGroundScenario.LaterStyle);
+    manager.SetComponentData(unknown, later);
+
+    manager.GetBuffer<BreakwaterControlValue>(unknown)
+      .Add(new BreakwaterControlValue(ProvingGroundScenario.LaterControl, 3f));
 
     var city = await this.SaveCity();
     var goneLaid = this.expected[gone].Length;
@@ -733,26 +810,20 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
     await this.WaitFrames(2);
     await this.Load(GameMode.Game, Purpose.LoadGame, city);
 
-    gone = BreakwaterApi.List()
-      .FirstOrDefault(record =>
-        BreakwaterApi.Read(record)?.Polygon.SequenceEqual(goneOutline) is true
-      );
+    gone = ProvingGroundScenario.At(goneOutline);
 
     this.CheckSaved("The saved city, loaded", capture, gone);
     this.CheckRecords("The saved city, loaded", gone);
     this.CheckGone(gone, goneLaid);
 
-    var api = BreakwaterApi.List()
-      .FirstOrDefault(static record =>
-        BreakwaterApi.Read(record)?.Polygon.SequenceEqual(ProvingGroundScenario.ApiOutline) is true
-      );
-
     this.CheckApiRead(
-      api,
-      ProvingGroundScenario.ApiParameters,
+      ProvingGroundScenario.At(ProvingGroundScenario.ApiOutline),
+      ProvingGroundScenario.ApiLook,
       ProvingGroundScenario.ApiToe,
       "The saved city, loaded, holds the API's breakwater:"
     );
+
+    await this.CheckUnknownStyle(capture, gone);
 
     var why = BreakwaterApi.FitToTerrain(gone);
 
@@ -854,12 +925,17 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
   }
 
   /// <summary>
-  /// The prefabs that stand in the game for a site's fixture stones.
+  /// A site's own look, its stones the game's.
   /// </summary>
-  private static Entity[] Prefabs(SiteStones stones) =>
-    BreakwaterSystem.DebugPrefabs(
-      stones is SiteStones.Boulders ? "BoulderRandom01" : "CratePile01"
-    );
+  private static BreakwaterLook Look(ProvingSite site) => site.Look(BreakwaterSystem.DebugCatalog);
+
+  /// <summary>
+  /// The breakwater of an outline, which a load gives another entity; none when the city holds none
+  /// there.
+  /// </summary>
+  private static Entity At(float2[] outline) =>
+    BreakwaterApi.List()
+      .FirstOrDefault(record => BreakwaterApi.Read(record)?.Polygon.SequenceEqual(outline) is true);
 
   private static float2[] Inland(float metres) => [
     .. ProvingGroundScenario.Control.Outline.Select(point => point + new float2(0f, metres))
@@ -883,18 +959,13 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
   /// Lays a site through the API, and expects the game's own plan for it from then on.
   /// </summary>
   private Task<Entity> Lay(ProvingSite site) =>
-    this.Lay(site.Name, site.Outline, ProvingGroundScenario.Prefabs(site.Stones), site.Parameters);
+    this.Lay(site.Name, site.Outline, ProvingGroundScenario.Look(site));
 
   /// <summary>
   /// Lays a breakwater through the API, and expects the game's own plan for it from then on.
   /// </summary>
-  private async Task<Entity> Lay(
-    string name,
-    float2[] outline,
-    Entity[] choice,
-    BreakwaterParameters parameters
-  ) {
-    var outcome = BreakwaterApi.Create(outline, choice, parameters);
+  private async Task<Entity> Lay(string name, float2[] outline, BreakwaterLook look) {
+    var outcome = BreakwaterApi.Create(outline, look);
 
     if (outcome.Breakwater == Entity.Null) {
       this.Check(false, $"{name} lays nothing: {outcome.WhyNothing}.");
@@ -910,17 +981,12 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
   }
 
   /// <summary>
-  /// Edits a breakwater's toe and eventually its parameters through the API, then checks the city
-  /// holds the game's own plan for it.
+  /// Edits a breakwater's toe and eventually its look through the API, then checks the city holds
+  /// the game's own plan for it.
   /// </summary>
-  private async Task EditApi(
-    Entity record,
-    bool[] toe,
-    BreakwaterParameters? parameters,
-    string step
-  ) {
+  private async Task EditApi(Entity record, bool[] toe, BreakwaterLook? look, string step) {
     this.Check(
-      BreakwaterApi.Edit(record, parameters: parameters, toeEdges: toe) is null,
+      BreakwaterApi.Edit(record, look: look, toeEdges: toe) is null,
       $"{step}: the edit lays."
     );
 
@@ -931,15 +997,10 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
   }
 
   /// <summary>
-  /// Checks that the API reads a breakwater's parameters and toe as given, a null toe being the
-  /// layout's choice.
+  /// Checks that the API reads a breakwater's look and toe as given, a null toe being the layout's
+  /// choice.
   /// </summary>
-  private void CheckApiRead(
-    Entity record,
-    BreakwaterParameters parameters,
-    bool[]? toe,
-    string step
-  ) {
+  private void CheckApiRead(Entity record, BreakwaterLook look, bool[]? toe, string step) {
     var info = BreakwaterApi.Read(record);
     var isToe = toe is null ? info?.ToeEdges is null : info?.ToeEdges?.SequenceEqual(toe) is true;
 
@@ -948,9 +1009,8 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
       : "the layout's";
 
     this.Check(
-      info?.Parameters == parameters && isToe,
-      $"{step}, the API reads its parameters ({info?.Parameters == parameters}) and its toe " +
-      $"({read})."
+      info?.Look == look && isToe,
+      $"{step}, the API reads its look ({info?.Look == look}) and its toe ({read})."
     );
   }
 
@@ -1039,7 +1099,7 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
     var linked = CityStones.ByRecord(this.World).Keys.Where(record => record != except).ToArray();
 
     var choices = listed
-      .SelectMany(static record => BreakwaterApi.Read(record)?.StonePrefabs ?? [])
+      .SelectMany(static record => BreakwaterApi.Read(record)?.Look.StonePrefabs ?? [])
       .Distinct()
       .Select(prefab => manager.Exists(prefab) && manager.HasComponent<PrefabData>(prefab)
         ? prefabs.GetPrefabName(prefab)
@@ -1057,15 +1117,67 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
   }
 
   /// <summary>
+  /// Checks that a breakwater of a style this build does not know loaded with its look as saved and
+  /// its stones as laid, refuses every lay and changes nothing by it, then lays once it is given a
+  /// style this build lists.
+  /// </summary>
+  /// <param name="capture">The stones the city held before it was saved.</param>
+  /// <param name="gone">The breakwater whose stones the capture lacks.</param>
+  private async Task CheckUnknownStyle(IEnumerable<Stone> capture, Entity gone) {
+    var unknown = ProvingGroundScenario.At(ProvingGroundScenario.StyledOutline);
+    var info = BreakwaterApi.Read(unknown);
+    var styled = ProvingGroundScenario.StyledLook;
+
+    // Read as saved: the controls the style declared then, and the one no build knows.
+    this.Check(
+      info is { Look.Style: ProvingGroundScenario.LaterStyle, Stones.Length: > 0 } &&
+      info.Look.Controls.TryGetValue(ProvingGroundScenario.LaterControl, out var later) &&
+      later is 3f &&
+      styled.Controls.All(pair =>
+        info.Look.Controls.TryGetValue(pair.Key, out var value) && value == pair.Value
+      ),
+      "A breakwater of a style this build does not know loads with its look as saved and its " +
+      $"stones: style {info?.Look.Style}, {info?.Look.Controls.Count} control values, " +
+      $"{info?.Stones.Length} stones."
+    );
+
+    var fit = BreakwaterApi.FitToTerrain(unknown);
+    var reshaped = BreakwaterApi.Edit(unknown, ProvingGroundScenario.Inland(2800f));
+
+    await this.WaitFrames(2);
+
+    this.Check(
+      fit is not null &&
+      reshaped is not null &&
+      BreakwaterSystem.DebugLastLayout()
+        .StartsWith(nameof(LayoutVerdict.UnknownStyle), StringComparison.Ordinal) &&
+      BreakwaterApi.Read(unknown)?.Look == info?.Look,
+      $"It refuses a fit ({fit}) and an edit of its outline ({reshaped}), its look kept: " +
+      $"{BreakwaterSystem.DebugLastLayout()}."
+    );
+
+    this.CheckSaved("Refused, the breakwater of an unknown style keeps its stones", capture, gone);
+
+    this.Check(
+      BreakwaterApi.Edit(unknown, look: styled) is null,
+      "Given a style this build lists, it lays."
+    );
+
+    await this.WaitFrames(2);
+
+    this.CheckApiRead(unknown, styled, null, "Given a style this build lists");
+  }
+
+  /// <summary>
   /// Checks that the breakwater of a removed prefab loads with its choice read as gone, and every
   /// stone it laid, which the game keeps on its placeholder of the prefab.
   /// </summary>
   private void CheckGone(Entity gone, int laid) {
     var manager = this.World.EntityManager;
-    var choice = gone == Entity.Null ? [] : BreakwaterApi.Read(gone)!.StonePrefabs;
+    var choice = gone == Entity.Null ? [] : BreakwaterApi.Read(gone)!.Look.StonePrefabs;
     var stones = CityStones.ByRecord(this.World).TryGetValue(gone, out var linked) ? linked : [];
 
-    var isGone = choice.Length > 0 &&
+    var isGone = choice.Count > 0 &&
       choice.All(prefab =>
         !manager.Exists(prefab) ||
         !manager.HasComponent<PrefabData>(prefab) ||

@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using BreakwaterTool.Breakwaters;
 using BreakwaterTool.Layout;
 using BreakwaterTool.Scenarios.Ground;
+using BreakwaterTool.Styles;
 using Colossal.TestFramework;
 using Game.Simulation;
 using JetBrains.Annotations;
@@ -40,13 +41,10 @@ internal sealed class LayoutCostScenario : ProvingGroundTestScenario {
     foreach (var name in LayoutCostScenario.Sites) {
       var site = ProvingSites.Named(name);
 
-      var shapes = BreakwaterSystem.DebugShapes(
-          site.Stones is SiteStones.Boulders ? "BoulderRandom01" : "CratePile01"
-        )
-        .Select(static stone => stone.Shape)
-        .ToArray();
+      var catalog = BreakwaterSystem.DebugCatalog;
+      var look = site.Look(catalog);
 
-      LayoutResult Lay() => BreakwaterLayout.Lay(site.Outline, shapes, site.Parameters, host);
+      LayoutResult Lay() => BreakwaterStyles.Lay(site.Outline, look, catalog, host);
 
       for (var i = 0; i < LayoutCostScenario.WarmUps; i++) {
         Lay();

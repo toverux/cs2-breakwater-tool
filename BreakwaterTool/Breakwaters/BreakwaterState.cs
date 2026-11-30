@@ -9,8 +9,8 @@ namespace BreakwaterTool.Breakwaters;
 /// What a breakwater's record holds.
 /// </summary>
 /// <param name="Polygon">The outline, in game metres seen from above, in drawing order.</param>
-/// <param name="Choice">
-/// The chosen prefabs: stones, and random prefabs whose stones are laid.
+/// <param name="Look">
+/// Its look, as its style reads it, or as saved where this build does not know its style.
 /// </param>
 /// <param name="Toe">
 /// Per edge of the outline, from its point i to i + 1, whether it is toe, picked by hand; null
@@ -19,8 +19,7 @@ namespace BreakwaterTool.Breakwaters;
 /// <param name="GroundHash">The hash of the ground the stones were laid on.</param>
 internal sealed record BreakwaterState(
   float2[] Polygon,
-  Entity[] Choice,
-  BreakwaterParameters Parameters,
+  BreakwaterLook Look,
   StoneProtectionKind Protection,
   bool[]? Toe = null,
   ulong GroundHash = 0

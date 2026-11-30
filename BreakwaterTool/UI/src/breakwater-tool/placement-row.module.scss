@@ -1,0 +1,8 @@
+@use "../common";
+
+.placementRow {
+  &-laid,
+  &-dumped {
+    @include common.stable-class;
+  }
+}

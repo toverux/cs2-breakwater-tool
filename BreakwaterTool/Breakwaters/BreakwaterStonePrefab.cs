@@ -4,7 +4,8 @@ using Unity.Entities;
 namespace BreakwaterTool.Breakwaters;
 
 /// <summary>
-/// A prefab of a breakwater's stone choice: a stone, or a random prefab whose variants it lays.
+/// A prefab of the stone choice of a breakwater in the Custom style: a stone, or a random prefab
+/// whose variants it lays. A breakwater of another style holds none, its style naming its stones.
 /// <see cref="BreakwaterPrefabReferencesSystem"/> keeps it valid across a save.
 /// </summary>
 [InternalBufferCapacity(0)]

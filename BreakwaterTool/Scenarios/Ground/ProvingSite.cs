@@ -1,12 +1,14 @@
 using System;
 using BreakwaterTool.Layout;
+using BreakwaterTool.Styles;
 using Unity.Mathematics;
 
 namespace BreakwaterTool.Scenarios.Ground;
 
 /// <summary>
-/// A breakwater of the proving ground: its plot of relief, its outline on it, its stones, and the
-/// verdict the layout must reach there. Off-engine tests and in-game scenarios lay the same sites.
+/// A breakwater of the proving ground: its plot of relief, its outline on it, and the verdict the
+/// layout must reach there with the site's own look. A test of a style lays the same sites with
+/// that style's look. Off-engine tests and in-game scenarios lay the same sites.
 /// </summary>
 internal sealed class ProvingSite {
   internal required string Name { get; init; }
@@ -36,27 +38,22 @@ internal sealed class ProvingSite {
   /// </summary>
   internal required float2[] Outline { get; init; }
 
-  internal required SiteStones Stones { get; init; }
-
-  internal BreakwaterParameters Parameters { get; init; } = BreakwaterParameters.Default;
+  /// <summary>
+  /// The prefab the site lays through the Custom style, at its defaults, where it takes stones
+  /// smaller than any curated style's to reach its scale or its verdict; null for a site laid in
+  /// the default style as it comes.
+  /// </summary>
+  internal string? CustomStone { get; init; }
 
   internal LayoutVerdict Verdict { get; init; } = LayoutVerdict.Laid;
 
+  /// <summary>
+  /// The site's own look, its stone found in a catalog: the game's, or the fixture's off-engine.
+  /// </summary>
+  internal BreakwaterLook Look(IStoneCatalog catalog) =>
+    this.CustomStone is {} stone
+      ? BreakwaterLook.Custom(catalog.Resolve([stone]))
+      : BreakwaterStyles.Default.Defaults;
+
   public override string ToString() => this.Name;
-}
-
-/// <summary>
-/// The stones a site lays: off-engine the boxes of <see cref="FixtureStones"/>, in the game the
-/// prefabs they stand for.
-/// </summary>
-internal enum SiteStones {
-  /// <summary>
-  /// The eight boulders of the vanilla <c>BoulderRandom01</c>, about 4.5 m across.
-  /// </summary>
-  Boulders,
-
-  /// <summary>
-  /// The vanilla <c>CratePile01</c>, 2 m by 1.2 m, for sites that need many stones.
-  /// </summary>
-  Crates
 }

@@ -1,11 +1,11 @@
-using System;
-using System.Collections.Generic;
 using System.Linq;
+using BreakwaterTool.Styles;
 using Unity.Entities;
 
 namespace BreakwaterTool.Breakwaters {
   /// <summary>
-  /// The look the tool's panel shows and sets: the layout parameters and the stones.
+  /// The look the tool's panel shows and sets: a style, its control values, the seed and, in
+  /// Custom, the stones.
   /// It is the picked breakwater's, which every change lays again, and what the next breakwater
   /// drawn starts from: the one picked last, or what was set since.
   /// The mod's settings keep it from one session to the next.
@@ -16,15 +16,12 @@ namespace BreakwaterTool.Breakwaters {
     /// </summary>
     private const float GroundWatchPeriod = 0.5f;
 
-    // The chosen prefabs, in the order chosen: stones, and random prefabs whose stones are laid.
-    private readonly List<Entity> choice = [];
-
     // Whether the settings' look was read, which waits for a city, where the prefabs are loaded.
     private bool isLookLoaded;
 
-    // The chosen prefabs as a style last set them, which another style replaces; null where none
-    // did.
-    private Entity[]? styleStones;
+    // [PERF] What the look's style resolves it to, kept with the look, in place of resolved at each
+    // frame.
+    private BreakwaterParameters resolved = BreakwaterParameters.Default;
 
     // When the ground under the picked breakwater is next looked at, in real seconds, and whether
     // an edit or a pick asks for a look at once.
@@ -33,14 +30,10 @@ namespace BreakwaterTool.Breakwaters {
     private bool isOutdatedDue;
 
     /// <summary>
-    /// The layout parameters: what a new breakwater takes, and what the picked one has.
+    /// The look: what a new breakwater takes, and what the picked one has. Its style is one this
+    /// build knows, but for a picked breakwater saved by a build that knew another.
     /// </summary>
-    internal BreakwaterParameters Parameters { get; private set; } = BreakwaterParameters.Default;
-
-    /// <summary>
-    /// The chosen prefabs: what a new breakwater lays, and what the picked one does.
-    /// </summary>
-    internal IReadOnlyList<Entity> Choice => this.choice;
+    internal BreakwaterLook Look { get; private set; } = BreakwaterStyles.Default.Defaults;
 
     /// <summary>
     /// Moves whenever the look, the pick or its toe changes: what the panel's bindings compare to
@@ -54,27 +47,50 @@ namespace BreakwaterTool.Breakwaters {
     internal bool IsOutdated { get; private set; }
 
     /// <summary>
-    /// The built-in style whose parameters the look has, whatever its seed and its stones, which
-    /// the Stones row shows; null when it has none's.
+    /// Whether the look's style lays the stones its player chooses, as Custom does: only then do
+    /// the Stones row, the asset menu, and Find It change them.
     /// </summary>
-    internal string? Style =>
-      BreakwaterStyles.All
-        .FirstOrDefault(style =>
-          style.Parameters with {
-            Seed = this.Parameters.Seed
-          } ==
-          this.Parameters
-        )
-        ?.Name;
+    private bool CanChooseStones => BreakwaterStyles.Find(this.Look.Style) is { Stones: null };
 
     /// <summary>
-    /// Sets one layout parameter by its name, a flag as 0 or 1; a name or a value the parameters
-    /// refuse, or the value they hold, changes nothing. A picked breakwater too slow to lay as a
-    /// slider moves is laid once the slider rests, let go.
+    /// Switches to a style. A curated style comes with its own stones and its controls at their
+    /// defaults, and lays the picked breakwater again. Custom takes the stones and the parameters
+    /// the look resolves to, and lays nothing: every stone of the picked breakwater stays where it
+    /// is. The style the look has, or one this build does not know, changes nothing.
     /// </summary>
-    internal void SetParameter(string name, float value) {
-      if (ParameterTable.With(this.Parameters, name, value) is not {} changed ||
-        changed == this.Parameters) {
+    internal void SetStyle(string id) {
+      if (id == this.Look.Style || BreakwaterStyles.Find(id) is not {} style) {
+        return;
+      }
+
+      if (id is not CustomStyle.Id) {
+        this.ChangeLook(
+          style.Defaults with {
+            Seed = this.Look.Seed
+          }
+        );
+      }
+      else if (this.gestures.Picked is {} picked) {
+        this.PinPicked(picked);
+      }
+      else if (this.breakwaters.ToCustom(this.Look) is {} custom) {
+        this.ShowLook(custom);
+      }
+    }
+
+    /// <summary>
+    /// Sets one control of the look's style by its id, a flag as 0 or 1; a control the style does
+    /// not declare, or the value it holds, changes nothing. A picked breakwater too slow to lay as
+    /// a slider moves is laid once the slider rests, let go.
+    /// </summary>
+    internal void SetControl(string id, float value) {
+      if (BreakwaterStyles.Find(this.Look.Style)?.Control(id) is not {} control) {
+        return;
+      }
+
+      var changed = this.Look.With(id, control.Fit(value));
+
+      if (changed == this.Look) {
         return;
       }
 
@@ -84,32 +100,7 @@ namespace BreakwaterTool.Breakwaters {
         return;
       }
 
-      this.ChangeLook(new BreakwaterChange(Parameters: changed));
-    }
-
-    /// <summary>
-    /// Fills the parameters from a built-in style, and the stones too while they are still the ones
-    /// a style set: stones the player chose by hand stay.
-    /// </summary>
-    internal void ApplyStyle(string name) {
-      if (BreakwaterStyles.Find(name) is not {} style) {
-        return;
-      }
-
-      var stones = this.breakwaters.Resolve(style.Stones);
-
-      // A style whose stones the game lacks changes the parameters alone.
-      var isReplaced = stones.Length > 0 &&
-        (this.choice.Count == 0 || this.IsChoice(this.styleStones));
-
-      this.ChangeLook(
-        new BreakwaterChange(Parameters: style.Parameters, Choice: isReplaced ? stones : null)
-      );
-
-      // A picked breakwater that refused the edit keeps its stones, and what set them.
-      if (isReplaced && this.IsChoice(stones)) {
-        this.styleStones = stones;
-      }
+      this.ChangeLook(changed);
     }
 
     /// <summary>
@@ -117,11 +108,9 @@ namespace BreakwaterTool.Breakwaters {
     /// </summary>
     internal void Reshuffle() =>
       this.ChangeLook(
-        new BreakwaterChange(
-          Parameters: this.Parameters with {
-            Seed = unchecked(this.Parameters.Seed + 1)
-          }
-        )
+        this.Look with {
+          Seed = unchecked(this.Look.Seed + 1)
+        }
       );
 
     /// <summary>
@@ -147,57 +136,60 @@ namespace BreakwaterTool.Breakwaters {
     }
 
     /// <summary>
-    /// How each chosen prefab fares with the look's parameters, for the panel's Stones row.
+    /// How each chosen prefab fares with the look's parameters, for the panel's Stones row; none
+    /// for a style that names its own stones.
     /// </summary>
-    internal StoneVerdict[] JudgeStones() => this.breakwaters.Judge(this.choice, this.Parameters);
+    internal StoneVerdict[] JudgeStones() =>
+      this.CanChooseStones ? this.breakwaters.Judge(this.Look.StonePrefabs, this.resolved) : [];
 
     /// <summary>
     /// Changes the look: the picked breakwater is laid again with it and the panel shows what its
     /// record then holds; with none picked, the next breakwater drawn takes it.
     /// </summary>
-    private void ChangeLook(BreakwaterChange change) {
+    private void ChangeLook(BreakwaterLook look) {
       if (this.gestures.Picked is {} picked) {
-        this.EditPicked(picked, change);
-
-        return;
+        this.EditPicked(picked, new BreakwaterChange(Look: look));
       }
-
-      this.Parameters = change.Parameters ?? this.Parameters;
-
-      if (change.Choice is {} stones) {
-        this.choice.Clear();
-        this.choice.AddRange(stones);
+      else {
+        this.ShowLook(look);
       }
-
-      this.LookRevision++;
     }
 
     /// <summary>
-    /// Takes a breakwater's look as the tool's own.
+    /// Switches the picked breakwater to Custom, which lays nothing; Revert brings back the style
+    /// it had.
     /// </summary>
-    private void ShowLook(BreakwaterState state) {
-      this.Parameters = state.Parameters;
-      this.choice.Clear();
-      this.choice.AddRange(state.Choice);
-      this.LookRevision++;
+    private void PinPicked(Entity record) {
+      // A value a slider left waiting is laid first, as the style it belongs to goes.
+      this.LayWaiting();
+
+      var before = this.snapshot ?? this.breakwaters.Snapshot(record);
+      var why = this.breakwaters.SwitchToCustom(record);
+
+      this.Settle(why, record);
+
+      if (why is null) {
+        this.snapshot = before;
+      }
     }
 
     /// <summary>
-    /// Whether the chosen prefabs are a set of stones, in any order.
+    /// Takes a look as the tool's own, and tells the panel.
     /// </summary>
-    private bool IsChoice(Entity[]? stones) =>
-      stones is { Length: > 0 } &&
-      stones.Length == this.choice.Count &&
-      stones.All(this.choice.Contains);
+    private void ShowLook(BreakwaterLook look) {
+      this.Look = look;
 
-    /// <summary>
-    /// Takes the chosen prefabs as a style's where they are a built-in style's set: a breakwater's
-    /// record, as the settings, keeps no word of who chose them.
-    /// </summary>
-    private void ReadStyleStones() =>
-      this.styleStones = BreakwaterStyles.All
-        .Select(style => this.breakwaters.Resolve(style.Stones))
-        .FirstOrDefault(this.IsChoice);
+      // On a style that names its own stones, by a switch, a pick, or a revert, no stone stands in
+      // for the tool's own prefab any more.
+      if (!this.CanChooseStones) {
+        this.offered = null;
+      }
+
+      this.resolved = BreakwaterStyles.Find(look.Style)?.Parameters(look) ??
+        BreakwaterParameters.Default;
+
+      this.LookRevision++;
+    }
 
     /// <summary>
     /// Looks at the ground under the picked breakwater twice a second, and at once after a pick or
@@ -232,8 +224,8 @@ namespace BreakwaterTool.Breakwaters {
     }
 
     /// <summary>
-    /// Reads the look the settings keep, once a city gives the prefabs; the default style's where
-    /// they keep none.
+    /// Reads the look the settings keep, once a city gives the prefabs; the default style's as it
+    /// comes where they keep none, or one of a style this build does not know.
     /// </summary>
     private void LoadLook() {
       if (this.isLookLoaded) {
@@ -242,26 +234,20 @@ namespace BreakwaterTool.Breakwaters {
 
       this.isLookLoaded = true;
 
-      var kept = Mod.Settings.LastLook.Split('|');
+      if (LookText.Read(Mod.Settings.LastLook) is not {} kept ||
+        BreakwaterStyles.Find(kept.Look.Style) is not {} style) {
+        this.ShowLook(BreakwaterStyles.Default.Defaults);
 
-      this.Parameters = ParameterTable.Read(kept[0]);
-      this.choice.Clear();
-
-      if (kept.Length > 1) {
-        this.choice.AddRange(
-          this.breakwaters
-            .Resolve(kept[1].Split([','], StringSplitOptions.RemoveEmptyEntries))
-            .Where(this.breakwaters.CanLay)
-        );
+        return;
       }
 
-      // Stones kept that the game no longer holds leave the default style's.
-      if (this.choice.Count == 0) {
-        this.choice.AddRange(this.breakwaters.Resolve(BreakwaterStyles.DefaultStyle.Stones));
-      }
-
-      this.ReadStyleStones();
-      this.LookRevision++;
+      this.ShowLook(
+        style.Fit(
+          kept.Look with {
+            StonePrefabs = [.. this.breakwaters.Resolve(kept.Stones).Where(this.breakwaters.CanLay)]
+          }
+        )
+      );
     }
 
     /// <summary>
@@ -272,9 +258,10 @@ namespace BreakwaterTool.Breakwaters {
         return;
       }
 
-      var look = ParameterTable.Write(this.Parameters) +
-        "|" +
-        string.Join(",", this.choice.Select(this.breakwaters.IdOf));
+      var look = LookText.Write(
+        this.Look,
+        this.Look.StonePrefabs.Select(this.breakwaters.IdOf)
+      );
 
       if (look == Mod.Settings.LastLook) {
         return;

@@ -39,20 +39,20 @@
     font-size: vanilla.$font-size-s;
   }
 
-  &-style {
+  // What the panel says of the chosen style, under its row.
+  &-note {
     @include common.stable-class;
 
-    width: 190rem;
+    padding: 6rem 10rem;
+    color: vanilla.$text-color;
+    font-size: vanilla.$font-size-s;
   }
 
-  &-styleItem,
   &-fit,
   &-reshuffle,
   &-clearVegetation,
   &-revert,
-  &-delete,
-  &-laid,
-  &-dumped {
+  &-delete {
     @include common.stable-class;
   }
 }

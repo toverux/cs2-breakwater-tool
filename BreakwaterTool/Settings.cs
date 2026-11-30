@@ -34,9 +34,9 @@ public sealed class Settings : ModSetting, IJsonWritable {
   public ProxyBinding KeyBindingToggleTool { get; set; }
 
   /// <summary>
-  /// The look the tool set last, its layout parameters and its stones, which the next session's
-  /// first breakwater starts from; the tool writes and reads it, and the options screen shows
-  /// nothing of it.
+  /// The look the tool set last, its style, that style's control values and its stones, which the
+  /// next session's first breakwater starts from; the tool writes and reads it, and the options
+  /// screen shows nothing of it.
   /// </summary>
   [SettingsUIHidden]
   public string LastLook { get; set; } = "";

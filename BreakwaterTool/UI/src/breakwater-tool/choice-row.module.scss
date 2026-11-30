@@ -1,0 +1,7 @@
+@use "../common";
+
+.choiceRow {
+  &-option {
+    @include common.stable-class;
+  }
+}

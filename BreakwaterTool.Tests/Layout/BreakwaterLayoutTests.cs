@@ -109,7 +109,7 @@ public sealed class BreakwaterLayoutTests {
         var along = new float2(cos, sin);
         var up = new float2(-sin, cos);
 
-        var result = BreakwaterLayout.Lay(
+        var result = CustomLayout.Lay(
           [.. BreakwaterLayoutTests.Revetment.Select(point => (point.x * along) + (point.y * up))],
           [BreakwaterLayoutTests.Box],
           BreakwaterParameters.Default with {
@@ -155,7 +155,7 @@ public sealed class BreakwaterLayoutTests {
         var across = new float2(-sin, cos);
         var half = 9f + (0.075f * n);
 
-        var result = BreakwaterLayout.Lay(
+        var result = CustomLayout.Lay(
           [
             (-60f * along) - (half * across),
             (60f * along) - (half * across),
@@ -210,7 +210,7 @@ public sealed class BreakwaterLayoutTests {
         var half = 9f + (0.1f * n);
         float2[] outline = [new(-40f, -half), new(40f, -half), new(40f, half), new(-40f, half)];
 
-        var result = BreakwaterLayout.Lay(
+        var result = CustomLayout.Lay(
           outline,
           stones,
           parameters,
@@ -264,7 +264,7 @@ public sealed class BreakwaterLayoutTests {
     var stones = FixtureStones.Boulders;
     float2[] outline = [.. Arc(15f), .. Arc(45f).Reverse()];
 
-    var result = BreakwaterLayout.Lay(
+    var result = CustomLayout.Lay(
       outline,
       stones,
       BreakwaterParameters.Default,
@@ -294,7 +294,7 @@ public sealed class BreakwaterLayoutTests {
     var along = new float2(cos, sin);
     var up = new float2(-sin, cos);
 
-    var result = BreakwaterLayout.Lay(
+    var result = CustomLayout.Lay(
       [float2.zero, 0.5f * along, (0.5f * along) + (8f * up), 8f * up],
       [BreakwaterLayoutTests.Box],
       BreakwaterLayoutTests.Straight,
@@ -318,7 +318,7 @@ public sealed class BreakwaterLayoutTests {
     Assert.All(
       Enumerable.Range(0, 16).Select(static n => 10f + (0.25f * n)),
       length => {
-        var result = BreakwaterLayout.Lay(
+        var result = CustomLayout.Lay(
           [float2.zero, length * along, (length * along) + (6f * across), 6f * across],
           [BreakwaterLayoutTests.Box],
           BreakwaterLayoutTests.Straight,
@@ -349,7 +349,7 @@ public sealed class BreakwaterLayoutTests {
       var along = 40f * new float2(cos, sin);
       var across = 1.8f * new float2(-sin, cos);
 
-      return BreakwaterLayout.Lay(
+      return CustomLayout.Lay(
           [float2.zero, along, along + across, across],
           FixtureStones.Crates,
           BreakwaterLayoutTests.Straight,
@@ -371,7 +371,7 @@ public sealed class BreakwaterLayoutTests {
       new(0f, 0f), new(50f, 0f), new(50f, 1.4f), new(40f, 1.4f), new(40f, 10f), new(0f, 10f)
     ];
 
-    var result = BreakwaterLayout.Lay(
+    var result = CustomLayout.Lay(
       [.. bank.Select(point => (point.x * along) + (point.y * up))],
       FixtureStones.Crates,
       BreakwaterLayoutTests.Straight,
@@ -411,7 +411,7 @@ public sealed class BreakwaterLayoutTests {
       RowRatio = BreakwaterParameters.Default.RowRatio * rowRatio
     };
 
-    var result = BreakwaterLayout.Lay(
+    var result = CustomLayout.Lay(
       outline,
       stones,
       parameters,
@@ -468,7 +468,7 @@ public sealed class BreakwaterLayoutTests {
     // share of the heights.
     var diagonal = new FixtureHost(static xz => (0.1f * (40f - xz.x)) + (0.3f * xz.y));
 
-    var result = BreakwaterLayout.Lay(
+    var result = CustomLayout.Lay(
       BreakwaterLayoutTests.Revetment,
       [BreakwaterLayoutTests.Box],
       BreakwaterParameters.Default,
@@ -482,7 +482,7 @@ public sealed class BreakwaterLayoutTests {
 
   [Fact]
   public void Lay_TwoPoints_HasNoArea() {
-    var result = BreakwaterLayout.Lay(
+    var result = CustomLayout.Lay(
       [new float2(0f, 0f), new float2(10f, 0f)],
       [BreakwaterLayoutTests.Box],
       BreakwaterParameters.Default,
@@ -495,7 +495,7 @@ public sealed class BreakwaterLayoutTests {
 
   [Fact]
   public void Lay_NoShape_HasNoStone() {
-    var result = BreakwaterLayout.Lay(
+    var result = CustomLayout.Lay(
       BreakwaterLayoutTests.Revetment,
       [],
       BreakwaterParameters.Default,
@@ -508,7 +508,7 @@ public sealed class BreakwaterLayoutTests {
   [Fact]
   public void Lay_OverTheGuard_LaysNothing() {
     // 300 m by 300 m hold about 90 000 / (1.5 * 0.98) = 61 224 stones.
-    var result = BreakwaterLayout.Lay(
+    var result = CustomLayout.Lay(
       [new float2(0f, 0f), new float2(300f, 0f), new float2(300f, 300f), new float2(0f, 300f)],
       [BreakwaterLayoutTests.Box],
       BreakwaterParameters.Default,
@@ -549,7 +549,7 @@ public sealed class BreakwaterLayoutTests {
     );
 
   private static LayoutResult LayRevetment(BreakwaterParameters parameters) =>
-    BreakwaterLayout.Lay(
+    CustomLayout.Lay(
       BreakwaterLayoutTests.Revetment,
       [BreakwaterLayoutTests.Box],
       parameters,

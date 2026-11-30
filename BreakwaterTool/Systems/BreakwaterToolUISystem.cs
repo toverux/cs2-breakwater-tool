@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using BreakwaterTool.Breakwaters;
+using BreakwaterTool.Styles;
 using BreakwaterTool.Utils.Writers;
 using Colossal.Entities;
 using Colossal.Serialization.Entities;
@@ -134,11 +135,11 @@ namespace BreakwaterTool.Systems {
         );
 
         this.AddBinding(
-          new ValueBinding<string[]>(
+          new ValueBinding<StyleDefinition[]>(
             BreakwaterToolUISystem.BindingGroup,
             "styles",
-            [.. BreakwaterStyles.Names],
-            new ArrayWriter<string>(new StringWriter())
+            [.. BreakwaterStyles.All],
+            new ArrayWriter<StyleDefinition>(new StyleWriter())
           )
         );
 
@@ -159,16 +160,16 @@ namespace BreakwaterTool.Systems {
         this.AddBinding(
           new TriggerBinding<string, float>(
             BreakwaterToolUISystem.BindingGroup,
-            "setParameter",
-            this.tool.SetParameter
+            "setControl",
+            this.tool.SetControl
           )
         );
 
         this.AddBinding(
           new TriggerBinding<string>(
             BreakwaterToolUISystem.BindingGroup,
-            "applyStyle",
-            this.tool.ApplyStyle
+            "setStyle",
+            this.tool.SetStyle
           )
         );
 
@@ -356,7 +357,7 @@ namespace BreakwaterTool.Systems {
       var stones = this.tool.JudgeStones();
 
       return this.look = new LookView(
-        this.tool.Parameters,
+        this.tool.Look,
         stones,
         [
           .. stones.Select(stone =>
@@ -370,8 +371,7 @@ namespace BreakwaterTool.Systems {
           .. stones.Select(stone =>
             this.imageSystem.GetGroupIcon(stone.Prefab) ?? BreakwaterToolUISystem.Placeholder
           )
-        ],
-        this.tool.Style ?? ""
+        ]
       );
     }
 
@@ -382,8 +382,7 @@ namespace BreakwaterTool.Systems {
     /// </summary>
     private Entity GetStoneCategory() =>
       GameManager.instance.gameMode is GameMode.Game &&
-      this.breakwaters.Resolve(BreakwaterStyles.DefaultStyle.Stones)
-        .FirstOrDefault() is var stone &&
+      this.breakwaters.DefaultStones.FirstOrDefault() is var stone &&
       this.EntityManager.TryGetComponent<UIObjectData>(stone, out var item)
         ? item.m_Group
         : Entity.Null;

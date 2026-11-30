@@ -1,5 +1,6 @@
 using System.Linq;
 using BreakwaterTool.Breakwaters;
+using BreakwaterTool.Styles;
 using BreakwaterTool.Utils.Writers;
 using Unity.Entities;
 using Xunit;
@@ -7,38 +8,57 @@ using Xunit;
 namespace BreakwaterTool.Tests.Utils.Writers;
 
 public sealed class LookWriterTests {
+  private static readonly StoneVerdict Stone = new(
+    new Entity {
+      Index = 7,
+      Version = 1
+    },
+    "Boulder",
+    8,
+    7,
+    false
+  );
+
   [Fact]
   public void Write_AnyLook_GivesEachTypeOneShape() {
     var writer = new ShapeRecordingJsonWriter();
-    var stone = new StoneVerdict(
-      new Entity {
-        Index = 7,
-        Version = 1
-      },
-      "Boulder",
-      8,
-      7,
-      false
-    );
 
     LookView[] looks = [
-      new(BreakwaterParameters.Default, [], [], [], ""),
-      new(BreakwaterParameters.Default, [stone], ["thumbnail://one"], ["fallback"], "Coursed"),
+      new(BreakwaterStyles.Default.Defaults, [], [], []),
+      // A style this build does not know, with no control and with one.
       new(
-        BreakwaterParameters.Default with {
-          Tumble = 1f,
-          IsLongAxisAcross = true
+        new BreakwaterLook {
+          Style = "FromALaterBuild"
         },
+        [],
+        [],
+        []
+      ),
+      new(
+        new BreakwaterLook {
+          Style = "FromALaterBuild"
+        }.With("Later", 1f),
+        [],
+        [],
+        []
+      ),
+      new(
+        BreakwaterLook.Custom([LookWriterTests.Stone.Prefab]),
+        [LookWriterTests.Stone],
+        ["thumbnail://one"],
+        ["fallback"]
+      ),
+      new(
+        BreakwaterLook.Custom([LookWriterTests.Stone.Prefab, LookWriterTests.Stone.Prefab]),
         [
-          stone,
-          stone with {
+          LookWriterTests.Stone,
+          LookWriterTests.Stone with {
             Laid = 0,
             IsUnprotectable = true
           }
         ],
         ["thumbnail://one", ""],
-        ["fallback", "fallback"],
-        ""
+        ["fallback", "fallback"]
       )
     ];
 
@@ -51,41 +71,22 @@ public sealed class LookWriterTests {
   }
 
   [Fact]
-  public void Write_ALook_NamesEveryParameterAndWhatTheStonesRowReads() {
+  public void Write_ALook_NamesWhatThePanelReads() {
     var writer = new ShapeRecordingJsonWriter();
 
     new LookWriter().Write(
       writer,
       new LookView(
-        BreakwaterParameters.Default,
-        [
-          new StoneVerdict(
-            new Entity {
-              Index = 7,
-              Version = 1
-            },
-            "Boulder",
-            8,
-            7,
-            false
-          )
-        ],
+        BreakwaterLook.Custom([LookWriterTests.Stone.Prefab]),
+        [LookWriterTests.Stone],
         ["thumbnail://one"],
-        ["fallback"],
-        "Coursed"
+        ["fallback"]
       )
     );
 
-    // The panel reads these names: the UI's `Look`, `Stone` and `ParameterName` types.
-    Assert.Equal(
-      "parameters,stones,style",
-      writer.Shapes["BreakwaterTool.Look"].Single()
-    );
-
-    Assert.Equal(
-      string.Join(",", ParameterTable.Names),
-      writer.Shapes["BreakwaterTool.Parameters"].Single()
-    );
+    // The panel reads these names: the UI's `Look`, `ControlValue`, and `Stone` types.
+    Assert.Equal("style,values,stones", writer.Shapes["BreakwaterTool.Look"].Single());
+    Assert.Equal("id,value", writer.Shapes["BreakwaterTool.ControlValue"].Single());
 
     Assert.Equal(
       "prefab,name,thumbnail,fallback,stones,laid,isUnprotectable",

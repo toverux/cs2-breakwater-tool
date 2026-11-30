@@ -1,8 +1,10 @@
 #if DEBUG
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using BreakwaterTool.Layout;
+using BreakwaterTool.Styles;
 using Game.Common;
 using Game.Objects;
 using Game.Prefabs;
@@ -30,6 +32,15 @@ namespace BreakwaterTool.Breakwaters {
         }
       }
     }
+
+    /// <summary>
+    /// The game's stones, as the layout finds those a style or a look names.
+    /// </summary>
+    internal static IStoneCatalog DebugCatalog => BreakwaterSystem.Instance.catalog;
+
+    /// <inheritdoc cref="DefaultStones"/>
+    internal static IReadOnlyList<Entity> DebugDefaultStones =>
+      BreakwaterSystem.Instance.DefaultStones;
 
     private static BreakwaterSystem Instance =>
       World.DefaultGameObjectInjectionWorld.GetExistingSystemManaged<BreakwaterSystem>();

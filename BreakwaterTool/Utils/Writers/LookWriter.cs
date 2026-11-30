@@ -7,7 +7,9 @@ namespace BreakwaterTool.Utils.Writers;
 /// <summary>
 /// What the tool's panel shows of the look.
 /// </summary>
-/// <param name="Stones">How each chosen prefab fares, in the order chosen.</param>
+/// <param name="Stones">
+/// How each chosen prefab fares, in the order chosen; none for a style that names its own stones.
+/// </param>
 /// <param name="Thumbnails">
 /// Each chosen prefab's thumbnail URL, as <paramref name="Stones"/>.
 /// </param>
@@ -15,38 +17,44 @@ namespace BreakwaterTool.Utils.Writers;
 /// Each chosen prefab's image where the game draws no thumbnail of it, as
 /// <paramref name="Stones"/>.
 /// </param>
-/// <param name="Style">The built-in style the look is, or empty.</param>
 internal sealed record LookView(
-  BreakwaterParameters Parameters,
+  BreakwaterLook Look,
   IReadOnlyList<StoneVerdict> Stones,
   IReadOnlyList<string> Thumbnails,
-  IReadOnlyList<string> Fallbacks,
-  string Style
+  IReadOnlyList<string> Fallbacks
 );
 
 /// <summary>
-/// The look's wire format: every parameter as a number under its own name, a flag as 0 or 1, the
-/// stones and the style. Each type holds the same properties at every write.
+/// The look's wire format: its style's id, its control values as pairs of an id and a number, a
+/// flag as 0 or 1, and the stones. The controls differ from a style to the next, so they travel as
+/// a list: each type holds the same properties at every write.
 /// </summary>
 internal sealed class LookWriter : IWriter<LookView> {
-  public void Write(IJsonWriter writer, LookView look) {
+  public void Write(IJsonWriter writer, LookView view) {
     writer.TypeBegin("BreakwaterTool.Look");
 
-    writer.PropertyName("parameters");
-    writer.TypeBegin("BreakwaterTool.Parameters");
+    writer.PropertyName("style");
+    writer.Write(view.Look.Style);
 
-    foreach (var name in ParameterTable.Names) {
-      writer.PropertyName(name);
-      writer.Write(ParameterTable.Get(look.Parameters, name));
+    writer.PropertyName("values");
+    writer.ArrayBegin((uint) view.Look.Controls.Count);
+
+    foreach (var (control, value) in view.Look.Controls) {
+      writer.TypeBegin("BreakwaterTool.ControlValue");
+      writer.PropertyName("id");
+      writer.Write(control);
+      writer.PropertyName("value");
+      writer.Write(value);
+      writer.TypeEnd();
     }
 
-    writer.TypeEnd();
+    writer.ArrayEnd();
 
     writer.PropertyName("stones");
-    writer.ArrayBegin((uint) look.Stones.Count);
+    writer.ArrayBegin((uint) view.Stones.Count);
 
-    for (var i = 0; i < look.Stones.Count; i++) {
-      var stone = look.Stones[i];
+    for (var i = 0; i < view.Stones.Count; i++) {
+      var stone = view.Stones[i];
 
       writer.TypeBegin("BreakwaterTool.Stone");
       writer.PropertyName("prefab");
@@ -54,9 +62,9 @@ internal sealed class LookWriter : IWriter<LookView> {
       writer.PropertyName("name");
       writer.Write(stone.Name);
       writer.PropertyName("thumbnail");
-      writer.Write(look.Thumbnails[i]);
+      writer.Write(view.Thumbnails[i]);
       writer.PropertyName("fallback");
-      writer.Write(look.Fallbacks[i]);
+      writer.Write(view.Fallbacks[i]);
       writer.PropertyName("stones");
       writer.Write(stone.Stones);
       writer.PropertyName("laid");
@@ -67,9 +75,6 @@ internal sealed class LookWriter : IWriter<LookView> {
     }
 
     writer.ArrayEnd();
-
-    writer.PropertyName("style");
-    writer.Write(look.Style);
 
     writer.TypeEnd();
   }

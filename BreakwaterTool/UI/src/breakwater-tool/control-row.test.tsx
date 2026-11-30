@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { getTriggers, type RecordedTrigger, resetBindings } from '../testing/game-setup';
-import { shownValue } from './look-fixture';
-import { ParameterRow } from './parameter-row';
+import { ControlRow } from './control-row';
+import { shownValue, sliderOf } from './look-fixture';
 
 const GROUP = 'breakwaterTool.tool';
 
@@ -10,7 +10,7 @@ const GROUP = 'breakwaterTool.tool';
 const TRACK = 200;
 const TRACK_HEIGHT = 10;
 
-// The row's range, as the panel gives the density's.
+// The row's range, as Custom declares the density's.
 const MIN = 0.5;
 const MAX = 4;
 const STEP = 0.05;
@@ -51,7 +51,7 @@ function toolTriggers(): readonly RecordedTrigger[] {
  */
 function sets(): readonly unknown[] {
   return toolTriggers().map(({ event, args }) =>
-    event == `${GROUP}.setParameter` && args[0] == 'Density' ? args[1] : event
+    event == `${GROUP}.setControl` && args[0] == 'Density' ? args[1] : event
   );
 }
 
@@ -74,20 +74,24 @@ function slider(): Element {
 
 function renderDensity(value: number): void {
   render(
-    <ParameterRow name='Density' value={value} min={MIN} max={MAX} step={STEP} unit='percent' />
+    <ControlRow
+      styleId='Custom'
+      control={sliderOf('Density', { from: MIN, to: MAX, step: STEP })}
+      value={value}
+    />
   );
 }
 
-describe(`a parameter's row`, () => {
+describe(`a control's row`, () => {
   it(`shows the value in its unit, one past the slider's range too`, () => {
     renderDensity(DENSITY);
 
-    expect(shownValue('Density')).toBe('190 %');
+    expect(shownValue('Custom', 'Density')).toBe('190 %');
 
     cleanup();
     renderDensity(PAST_THE_RANGE);
 
-    expect(shownValue('Density')).toBe('700 %');
+    expect(shownValue('Custom', 'Density')).toBe('700 %');
   });
 
   it(`shows the value under the pointer during a drag and sets it as the drag goes`, async () => {
@@ -96,14 +100,14 @@ describe(`a parameter's row`, () => {
     // Halfway along the track: halfway from 0.5 to 4. The first value is set at once.
     fireEvent.mouseDown(slider(), { clientX: TRACK / 2 });
 
-    expect(shownValue('Density')).toBe('225 %');
+    expect(shownValue('Custom', 'Density')).toBe('225 %');
     expect(sets()).toEqual([HALFWAY]);
 
     // The values that follow wait, and only the one under the pointer as the wait ends is set.
     fireEvent.mouseMove(document, { clientX: TRACK * THREE_QUARTERS });
     fireEvent.mouseMove(document, { clientX: TRACK });
 
-    expect(shownValue('Density')).toBe('400 %');
+    expect(shownValue('Custom', 'Density')).toBe('400 %');
     expect(sets()).toEqual([HALFWAY]);
 
     await Bun.sleep(PAST_THE_WAIT);
@@ -116,7 +120,7 @@ describe(`a parameter's row`, () => {
     expect(sets()).toEqual([HALFWAY, MAX]);
 
     // The look's value again, until the tool writes the new one.
-    expect(shownValue('Density')).toBe('100 %');
+    expect(shownValue('Custom', 'Density')).toBe('100 %');
   });
 
   it(`sets the value under the pointer as the drag ends, without waiting`, () => {

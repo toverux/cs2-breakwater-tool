@@ -1,18 +1,41 @@
 using System.Collections.Generic;
 using System.Linq;
 using BreakwaterTool.Layout;
+using BreakwaterTool.Styles;
+using Unity.Entities;
 using Unity.Mathematics;
 
 namespace BreakwaterTool.Scenarios.Ground;
 
 /// <summary>
-/// The stones the sites lay off-engine, each as the layout sees the game's stone it stands for:
-/// a box of two tiers, its base the whole stone's footprint, which sets its long axis, and its top
-/// the footprint of the part above the embed line, which the layout lays.
+/// The stones the sites lay off-engine, as a catalog of the two prefabs they name, each stone as
+/// the layout sees the game's stone it stands for: a box of two tiers, its base the whole stone's
+/// footprint, which sets its long axis, and its top the footprint of the part above the embed line,
+/// which the layout lays.
 /// The numbers are the game's, measured in each stone's long axis frame at the default embed; the
 /// Proving ground scenario checks them against the game's stones.
 /// </summary>
-internal static class FixtureStones {
+internal sealed class FixtureStones : IStoneCatalog {
+  /// <summary>
+  /// The vanilla random prefab the default style lays, which lists the eight boulders.
+  /// </summary>
+  internal const string Boulder = "BoulderRandom01";
+
+  /// <summary>
+  /// The vanilla prefab of the sites that need many stones.
+  /// </summary>
+  internal const string Crate = "CratePile01";
+
+  // The prefabs as the fixture numbers them: the random prefab of the boulders, the crate, then the
+  // boulders it lists.
+  private const int BoulderPrefab = 1;
+
+  private const int CratePrefab = 2;
+
+  private const int FirstBoulder = 11;
+
+  internal static FixtureStones Catalog { get; } = new();
+
   /// <summary>
   /// The eight boulders of <c>BoulderRandom01</c>, Boulder01 to Boulder08. The size tolerance
   /// leaves Boulder02 out, a quarter smaller than the median.
@@ -38,8 +61,38 @@ internal static class FixtureStones {
   internal static IReadOnlyList<StoneShape> Crates { get; } =
     FixtureStones.Boxes([[2.045f, 1.218f, 0f, 0f, 2.045f, 1.218f, 0f, 0f, 0f, 2.385f]]);
 
-  internal static IReadOnlyList<StoneShape> For(SiteStones stones) =>
-    stones is SiteStones.Boulders ? FixtureStones.Boulders : FixtureStones.Crates;
+  public Entity[] Resolve(IEnumerable<string> names) => [
+    .. names
+      .Select(static name => name switch {
+          FixtureStones.Boulder => FixtureStones.BoulderPrefab,
+          FixtureStones.Crate => FixtureStones.CratePrefab,
+          _ => 0
+        }
+      )
+      .Where(static index => index != 0)
+      .Select(FixtureStones.Prefab)
+  ];
+
+  public List<Entity> Expand(IEnumerable<Entity> choice) =>
+    choice
+      .SelectMany(static prefab => prefab.Index is FixtureStones.BoulderPrefab
+        ? Enumerable.Range(FixtureStones.FirstBoulder, FixtureStones.Boulders.Count)
+          .Select(FixtureStones.Prefab)
+        : [prefab]
+      )
+      .Distinct()
+      .ToList();
+
+  public StoneShape Shape(Entity stone) =>
+    stone.Index is FixtureStones.CratePrefab
+      ? FixtureStones.Crates[0]
+      : FixtureStones.Boulders[stone.Index - FixtureStones.FirstBoulder];
+
+  private static Entity Prefab(int index) =>
+    new() {
+      Index = index,
+      Version = 1
+    };
 
   private static StoneShape[] Boxes(float[][] table) => [
     .. table.Select(static row => FixtureStones.Box(row))

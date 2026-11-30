@@ -7,8 +7,10 @@ using Unity.Entities;
 
 namespace BreakwaterTool.Breakwaters {
   /// <summary>
-  /// The stones the tool lays, and the two ways the game's own lists add to them while the tool is
-  /// active: a click on an object in the asset menu, and Find It's multi-select.
+  /// The stones a look of the Custom style lays, and the two ways the game's own lists add to them
+  /// while the tool is active: a click on an object in the asset menu, and Find It's multi-select.
+  /// A curated style names its own stones: on one, neither changes anything, and every prefab the
+  /// game offers goes to its own tool, which leaves this one, as with any tool of the game.
   /// </summary>
   internal sealed partial class BreakwaterToolSystem {
     // Created in OnCreate.
@@ -33,44 +35,61 @@ namespace BreakwaterTool.Breakwaters {
     /// three names and signatures: with them a Ctrl-click in Find It toggles a prefab among the
     /// stones and a Shift-click sets the stones to a range, in place of leaving the tool for the
     /// prefab's own.
-    /// A range comes as a call per prefab in one frame, so each call only changes the stones, and
-    /// the tool's next update lays them once.
+    /// A range comes as a call per prefab in one frame, so each call only changes the look's
+    /// stones, and the tool's next update lays them once.
+    /// Find It finds the three on the tool whatever its style: on a curated one a select is
+    /// refused, saying why, and no prefab is listed as selected.
     /// Read from Find It 2.0 (Paradox Mods 77240), FindItUISystem.MultiSelect.cs.
     /// </summary>
     // ReSharper disable once UnusedMember.Global
     public void SelectPrefab(PrefabBase prefab) {
+      if (!this.CanChooseStones) {
+        this.Refusal = LocalizedString.Id("BreakwaterTool.Tool.REFUSED[StyleStones]");
+        this.PlaySound(static sounds => sounds.m_PlaceBuildingFailSound);
+
+        return;
+      }
+
       if (this.prefabSystem.TryGetEntity(prefab, out var entity) &&
-        !this.choice.Contains(entity) &&
+        !this.Look.StonePrefabs.Contains(entity) &&
         this.breakwaters.CanLay(entity)) {
-        this.choice.Add(entity);
-        this.isChoiceDue = true;
+        this.ChooseStones([.. this.Look.StonePrefabs, entity]);
       }
     }
 
     /// <inheritdoc cref="SelectPrefab"/>
     // ReSharper disable once UnusedMember.Global
     public void DeselectPrefab(PrefabBase prefab) {
-      if (this.prefabSystem.TryGetEntity(prefab, out var entity) && this.choice.Remove(entity)) {
-        this.isChoiceDue = true;
+      if (this.CanChooseStones &&
+        this.prefabSystem.TryGetEntity(prefab, out var entity) &&
+        this.Look.StonePrefabs.Contains(entity)) {
+        this.ChooseStones([.. this.Look.StonePrefabs.Where(kept => kept != entity)]);
       }
     }
 
     /// <inheritdoc cref="SelectPrefab"/>
     // ReSharper disable once UnusedMember.Global
     public IEnumerable<PrefabBase> GetSelectedPrefabs() =>
-      this.choice
-        .Select(entity => this.prefabSystem.TryGetPrefab<PrefabBase>(entity, out var prefab)
-          ? prefab
-          : null
-        )
-        .OfType<PrefabBase>();
+      this.CanChooseStones
+        ? this.Look.StonePrefabs
+          .Select(entity => this.prefabSystem.TryGetPrefab<PrefabBase>(entity, out var prefab)
+            ? prefab
+            : null
+          )
+          .OfType<PrefabBase>()
+        : [];
 
     /// <summary>
-    /// Adds a prefab to the stones, when it is one or a random prefab that lists some.
+    /// Adds a prefab to the stones, when the look's style takes a choice of them and the prefab is
+    /// a stone or a random prefab that lists some.
     /// </summary>
     /// <returns>Whether the prefab is among the stones now.</returns>
     internal bool AddStone(Entity prefab) {
-      if (this.choice.Contains(prefab)) {
+      if (!this.CanChooseStones) {
+        return false;
+      }
+
+      if (this.Look.StonePrefabs.Contains(prefab)) {
         return true;
       }
 
@@ -78,15 +97,21 @@ namespace BreakwaterTool.Breakwaters {
         return false;
       }
 
-      this.ChangeLook(new BreakwaterChange(Choice: [.. this.choice, prefab]));
+      this.ChangeLook(
+        this.Look with {
+          StonePrefabs = [.. this.Look.StonePrefabs, prefab]
+        }
+      );
 
       return true;
     }
 
     internal void RemoveStone(Entity prefab) {
-      if (this.choice.Contains(prefab)) {
+      if (this.CanChooseStones && this.Look.StonePrefabs.Contains(prefab)) {
         this.ChangeLook(
-          new BreakwaterChange(Choice: [.. this.choice.Where(kept => kept != prefab)])
+          this.Look with {
+            StonePrefabs = [.. this.Look.StonePrefabs.Where(kept => kept != prefab)]
+          }
         );
       }
     }
@@ -98,6 +123,17 @@ namespace BreakwaterTool.Breakwaters {
     internal void ExpectOffer() => this.isOfferExpected = true;
 
     /// <summary>
+    /// Takes the stones Find It set, which the tool's next update lays.
+    /// </summary>
+    private void ChooseStones(Entity[] stones) {
+      this.Look = this.Look with {
+        StonePrefabs = stones
+      };
+
+      this.isChoiceDue = true;
+    }
+
+    /// <summary>
     /// Lays the stones Find It changed since the last update, once for all its calls; a picked
     /// breakwater that refuses them shows its own again.
     /// </summary>
@@ -107,12 +143,12 @@ namespace BreakwaterTool.Breakwaters {
       }
 
       this.isChoiceDue = false;
-      this.ChangeLook(new BreakwaterChange(Choice: [.. this.choice]));
+      this.ChangeLook(this.Look);
     }
 
     /// <summary>
-    /// Takes a prefab the game offers while the tool is active, as the asset menu does, or leaves
-    /// it to its own tool, which leaves this one.
+    /// Takes a prefab the game offers while the tool is active on a style that takes a choice of
+    /// stones, as the asset menu does, or leaves it to its own tool, which leaves this one.
     /// A click on an asset of the category the menu shows adds it to the stones when it can be
     /// laid; an object that cannot is refused, the tool kept, and anything else, as a terrain tool,
     /// goes to its own tool.
@@ -135,7 +171,7 @@ namespace BreakwaterTool.Breakwaters {
       var category = this.CategoryOf(prefab);
       var shown = this.CategoryOf(this.GetPrefab());
       var isClick = category != Entity.Null && category == shown;
-      var isReoffered = shown == Entity.Null && this.choice.Contains(entity);
+      var isReoffered = shown == Entity.Null && this.Look.StonePrefabs.Contains(entity);
 
       if (!isClick && !isExpected && !isReoffered && !this.IsOfMenuShown(category, shown)) {
         return false;

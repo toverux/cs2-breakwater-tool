@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import acrossSrc from '../icons/breakwater-axis-across.svg';
 import clearVegetationSrc from '../icons/breakwater-clear-vegetation.svg';
 import deleteSrc from '../icons/breakwater-delete.svg';
 import dumpedSrc from '../icons/breakwater-dumped.svg';
 import fitSrc from '../icons/breakwater-fit.svg';
 import laidSrc from '../icons/breakwater-laid.svg';
+import twoLayersSrc from '../icons/breakwater-layers-two.svg';
 import reshuffleSrc from '../icons/breakwater-reshuffle.svg';
 import revertSrc from '../icons/breakwater-revert.svg';
 import {
@@ -14,8 +16,19 @@ import {
   setBinding,
   setTranslations
 } from '../testing/game-setup';
+import { button } from '../testing/queries';
 import type { Look } from '../utils/bindings';
-import { lookOf, shownValue, stoneOf } from './look-fixture';
+import {
+  CUSTOM,
+  controlsShown,
+  controlTitle,
+  customLook,
+  lookOf,
+  ROCK_ARMOUR,
+  rockArmourLook,
+  shownValue,
+  stoneOf
+} from './look-fixture';
 import { ToolOptions } from './tool-options';
 
 const GROUP = 'breakwaterTool.tool';
@@ -23,6 +36,8 @@ const GROUP = 'breakwaterTool.tool';
 // The tumble a breakwater takes as its placement turns to Dumped, and one set under Advanced.
 const DUMPED_TUMBLE = 0.35;
 const OWN_TUMBLE = 0.6;
+
+const OPEN_SRC = 'Media/Glyphs/ThickStrokeArrowDown.svg';
 
 // What Anarchy's settings name its editor option, as the C# side binds it.
 const OPTION_ID = 'Options.OPTION[Anarchy.AnarchyModSettings.AnarchyComponentsInEditor]';
@@ -55,31 +70,17 @@ function setState({
   canRevert,
   editorOptionOff = '',
   isOutdated = false,
-  look = lookOf()
+  look = rockArmourLook()
 }: ToolState): void {
   setBinding(GROUP, 'isPicked', isPicked);
   setBinding(GROUP, 'canRevert', canRevert);
   setBinding(GROUP, 'editorOptionOff', editorOptionOff);
   setBinding(GROUP, 'isOutdated', isOutdated);
   setBinding(GROUP, 'look', look);
-  setBinding(GROUP, 'styles', ['Coursed', 'Rubble', 'Riprap']);
+  setBinding(GROUP, 'styles', [ROCK_ARMOUR, CUSTOM]);
   setBinding(GROUP, 'stoneCategory', { index: 365, version: 1 });
   setBinding(GROUP, 'stonesHint', '');
   setBinding('toolbar', 'selectedAssetCategory', { index: 0, version: 0 });
-}
-
-/**
- * A button of the section, found by its icon: the three share their markup, and their labels show
- * in tooltips only.
- */
-function button(icon: string): HTMLButtonElement {
-  const found = document.querySelector(`img[src="${icon}"]`)?.closest('button');
-
-  if (!found) {
-    throw new Error(`No button shows ${icon}.`);
-  }
-
-  return found;
 }
 
 function isEnabled(icon: string): boolean {
@@ -93,6 +94,22 @@ function isLit(icon: string): boolean {
 // The commands the panel sent the tool, apart from the sounds vanilla buttons play.
 function toolTriggers(): readonly RecordedTrigger[] {
   return getTriggers().filter(({ event }) => event.startsWith(`${GROUP}.`));
+}
+
+/**
+ * The titles on screen that the panel's own sections and a style's controls carry, in the
+ * document's order: the look's rows and notes, then the actions.
+ */
+function titlesInOrder(): readonly string[] {
+  return [...document.querySelectorAll('*')]
+    .map(element =>
+      // An element's own text, without its children's: the toe's legend holds its line beside it.
+      [...element.childNodes]
+        .filter(node => node.nodeType == Node.TEXT_NODE)
+        .map(node => node.textContent)
+        .join('')
+    )
+    .filter(text => /^BreakwaterTool\.(?:Tool\.[A-Z_]+|Style\.CONTROL\[\w+\]\[\w+\])$/u.test(text));
 }
 
 function clickAll(): void {
@@ -179,31 +196,80 @@ describe(`the tool's options`, () => {
     expect(screen.queryByText('BreakwaterTool.Tool.TOE_LEGEND')).toBeNull();
   });
 
-  it(`show the look's sections in order, the rest folded under Advanced`, () => {
-    setState({ isPicked: true, canRevert: false, look: lookOf({ stones: [stoneOf(1)] }) });
+  it(`show a curated style's own controls and no others, the rest under Advanced, then the actions`, () => {
+    setState({ isPicked: true, canRevert: false });
 
     render(<ToolOptions />);
 
-    const titles = [
-      'BreakwaterTool.Tool.BREAKWATER',
+    expect(titlesInOrder()).toEqual([
       'BreakwaterTool.Tool.STYLE',
+      controlTitle('RockArmour', 'Density'),
+      controlTitle('RockArmour', 'Roughness'),
+      controlTitle('RockArmour', 'Variety'),
+      controlTitle('RockArmour', 'Depth'),
+      'BreakwaterTool.Tool.TOE_LEGEND',
+      'BreakwaterTool.Tool.ADVANCED',
+      'BreakwaterTool.Tool.BREAKWATER'
+    ]);
+  });
+
+  it(`show Custom's note, stones and placement, then its controls, the rest under Advanced`, () => {
+    setState({ isPicked: true, canRevert: false, look: customLook({}, [stoneOf(1)]) });
+
+    render(<ToolOptions />);
+
+    expect(titlesInOrder()).toEqual([
+      'BreakwaterTool.Tool.STYLE',
+      'BreakwaterTool.Tool.CUSTOM_NOTE',
       'BreakwaterTool.Tool.STONES',
       'BreakwaterTool.Tool.PLACEMENT',
-      'BreakwaterTool.Tool.PARAMETER[Density]',
-      'BreakwaterTool.Tool.PARAMETER[Embed]',
-      'BreakwaterTool.Tool.PARAMETER[Irregularity]',
+      controlTitle('Custom', 'Density'),
+      controlTitle('Custom', 'Embed'),
+      controlTitle('Custom', 'Irregularity'),
       'BreakwaterTool.Tool.TOE_LEGEND',
-      'BreakwaterTool.Tool.ADVANCED'
-    ];
+      'BreakwaterTool.Tool.ADVANCED',
+      'BreakwaterTool.Tool.BREAKWATER'
+    ]);
+  });
 
-    const found: Element[] = titles.map(title => screen.getByText(title));
+  it(`show, under Advanced, Custom's other controls but those of a choice not taken`, () => {
+    setState({ isPicked: false, canRevert: false, look: customLook() });
 
-    // Each title stands where the document's order has it.
-    const inOrder = [...document.querySelectorAll('*')].filter(element => found.includes(element));
+    render(<ToolOptions />);
 
-    expect(inOrder).toEqual(found);
+    fireEvent.click(button(OPEN_SRC));
 
-    expect(screen.queryByText('BreakwaterTool.Tool.PARAMETER[RowRatio]')).toBeNull();
+    const advanced = CUSTOM.controls
+      .filter(control => control.isAdvanced)
+      .map(control => control.id);
+
+    const shown = controlsShown();
+
+    // The tumble shows with stones dumped, and the under layer's depth with two layers.
+    expect(advanced.filter(id => !shown.includes(controlTitle('Custom', id)))).toEqual([
+      'Tumble',
+      'UnderLayerDepth'
+    ]);
+
+    act(() => setBinding(GROUP, 'look', customLook({ Tumble: DUMPED_TUMBLE, Layers: 2 })));
+
+    expect(controlsShown()).toEqual(CUSTOM.controls.map(({ id }) => controlTitle('Custom', id)));
+  });
+
+  it(`set a control of a few values from its buttons, the current one lit`, () => {
+    setState({ isPicked: false, canRevert: false, look: customLook({ Layers: 2 }) });
+
+    render(<ToolOptions />);
+
+    fireEvent.click(button(OPEN_SRC));
+
+    expect([isLit(twoLayersSrc), isLit(acrossSrc)]).toEqual([true, false]);
+
+    fireEvent.click(button(acrossSrc));
+
+    expect(toolTriggers()).toEqual([
+      { event: `${GROUP}.setControl`, args: ['IsLongAxisAcross', 1] }
+    ]);
   });
 
   it(`reshuffle and clear the vegetation of the picked breakwater only`, () => {
@@ -239,33 +305,44 @@ describe(`the tool's options`, () => {
     expect(isLit(fitSrc)).toBe(false);
   });
 
-  it(`name the built-in style the look has, or say it is none`, () => {
-    setState({ isPicked: false, canRevert: false, look: lookOf({ style: 'Rubble' }) });
+  it(`name the look's style, and say one this version does not know with no control`, () => {
+    setTranslations({ 'BreakwaterTool.Style.NAME[RockArmour]': 'Rock Armour' });
+    setState({ isPicked: true, canRevert: false });
 
     render(<ToolOptions />);
 
-    // A style's name shows as its locale key gives it, its own name without one.
-    expect(screen.queryByText('Rubble')).not.toBeNull();
+    expect(screen.queryByText('Rock Armour')).not.toBeNull();
 
-    act(() => setBinding(GROUP, 'look', lookOf({ style: '' })));
+    act(() => setBinding(GROUP, 'look', lookOf('FromALaterBuild', { Later: 1 })));
 
-    expect(screen.queryByText('Rubble')).toBeNull();
-    expect(screen.queryByText('BreakwaterTool.Tool.STYLE_CUSTOM')).not.toBeNull();
+    expect(screen.queryByText('Rock Armour')).toBeNull();
+
+    expect(titlesInOrder()).toEqual([
+      'BreakwaterTool.Tool.STYLE',
+      'BreakwaterTool.Tool.STYLE_UNKNOWN',
+      'BreakwaterTool.Tool.STYLE_UNKNOWN_NOTE',
+      'BreakwaterTool.Tool.TOE_LEGEND',
+      'BreakwaterTool.Tool.BREAKWATER'
+    ]);
   });
 
-  it(`apply the style chosen in the dropdown`, async () => {
-    setState({ isPicked: false, canRevert: false, look: lookOf({ style: '' }) });
+  it(`offer each style by its name and its description, and set the one chosen`, async () => {
+    setState({ isPicked: false, canRevert: false });
 
     render(<ToolOptions />);
 
-    fireEvent.click(screen.getByText('BreakwaterTool.Tool.STYLE_CUSTOM'));
-    fireEvent.click(await screen.findByText('Riprap'));
+    // A style's name shows as its locale key gives it, its id without one.
+    fireEvent.click(screen.getByText('RockArmour'));
 
-    expect(toolTriggers()).toEqual([{ event: `${GROUP}.applyStyle`, args: ['Riprap'] }]);
+    expect(await screen.findByText('BreakwaterTool.Style.DESCRIPTION[RockArmour]')).not.toBeNull();
+
+    fireEvent.click(screen.getByText('BreakwaterTool.Style.DESCRIPTION[Custom]'));
+
+    expect(toolTriggers()).toEqual([{ event: `${GROUP}.setStyle`, args: ['Custom'] }]);
   });
 
   it(`choose between stones laid and dumped, which is the tumble`, () => {
-    setState({ isPicked: true, canRevert: false });
+    setState({ isPicked: true, canRevert: false, look: customLook() });
 
     render(<ToolOptions />);
 
@@ -275,10 +352,10 @@ describe(`the tool's options`, () => {
     fireEvent.click(button(dumpedSrc));
 
     expect(toolTriggers()).toEqual([
-      { event: `${GROUP}.setParameter`, args: ['Tumble', DUMPED_TUMBLE] }
+      { event: `${GROUP}.setControl`, args: ['Tumble', DUMPED_TUMBLE] }
     ]);
 
-    act(() => setBinding(GROUP, 'look', lookOf({ style: '' }, { Tumble: OWN_TUMBLE })));
+    act(() => setBinding(GROUP, 'look', customLook({ Tumble: OWN_TUMBLE })));
 
     expect([isLit(laidSrc), isLit(dumpedSrc)]).toEqual([false, true]);
 
@@ -287,19 +364,19 @@ describe(`the tool's options`, () => {
     fireEvent.click(button(laidSrc));
 
     expect(toolTriggers().slice(1)).toEqual([
-      { event: `${GROUP}.setParameter`, args: ['Tumble', 0] }
+      { event: `${GROUP}.setControl`, args: ['Tumble', 0] }
     ]);
   });
 
-  it(`show the essentials in the player's units`, () => {
-    setState({ isPicked: false, canRevert: false });
+  it(`show a control's value in its unit`, () => {
+    setState({ isPicked: false, canRevert: false, look: customLook() });
 
     render(<ToolOptions />);
 
-    expect([shownValue('Density'), shownValue('Embed'), shownValue('Irregularity')]).toEqual([
-      '190 %',
-      '50 %',
-      '3 %'
-    ]);
+    fireEvent.click(button(OPEN_SRC));
+
+    expect(
+      ['Density', 'Irregularity', 'TurnJitter', 'LevelHeight'].map(id => shownValue('Custom', id))
+    ).toEqual(['190 %', '3 %', '6°', '2.0 m']);
   });
 });

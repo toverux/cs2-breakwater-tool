@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using BreakwaterTool.Breakwaters;
+using BreakwaterTool.Styles;
 using Colossal.TestFramework;
 using JetBrains.Annotations;
 using Newtonsoft.Json;
@@ -18,9 +19,9 @@ namespace BreakwaterTool.Scenarios.Judging;
 /// <summary>
 /// Shoots the pictures of every pending judging round, a folder under <see cref="Root"/> that holds
 /// a <c>round.json</c> and no <c>shots.json</c> yet: per look and seed, it lays the judged sites
-/// through <see cref="BreakwaterApi"/> with the look's stones and parameters, and shoots each site
-/// from every judged view. It measures how much each look changes the pictures of the first, the
-/// baseline. The judging skill says what a round is and what comes next.
+/// through <see cref="BreakwaterApi"/> by the look, and shoots each site from every judged view.
+/// It measures how much each look changes the pictures of the first, the baseline.
+/// The judging skill says what a round is and what comes next.
 /// It tests nothing, and runs under a category of its own.
 /// </summary>
 [TestDescriptor($"{nameof(BreakwaterTool)}: Judging round", ScenarioRegistry.JudgingCategory)]
@@ -113,36 +114,21 @@ internal sealed class JudgingRoundScenario : ProvingGroundTestScenario {
   }
 
   /// <summary>
-  /// The first pair of a look's parameter text that its parameters do not hold, or null: a name
-  /// that is no parameter, or a value out of range, which the table's reader skips.
+  /// What a look's control text holds that the look, fitted to its style, does not, or null: a pair
+  /// that gives no control a number, a name that is no control of the style, or a value its control
+  /// does not take as it is, which fitting drops or moves.
   /// </summary>
-  private static string? Misread(string text, BreakwaterParameters parameters) =>
-    text.Split([';'], StringSplitOptions.RemoveEmptyEntries)
-      .FirstOrDefault(pair => {
-          var parts = pair.Split('=');
+  private static string? Misread(string text, BreakwaterLook fitted) {
+    var written = LookText.ReadControls(text);
 
-          return parts.Length != 2 ||
-            !ParameterTable.Names.Contains(parts[0].Trim()) ||
-            !double.TryParse(
-              parts[1],
-              NumberStyles.Float,
-              CultureInfo.InvariantCulture,
-              out var value
-            ) ||
-            (float) ParameterTable.Get(parameters, parts[0].Trim()) != (float) value;
-        }
-      );
+    if (written.Count != text.Split([';'], StringSplitOptions.RemoveEmptyEntries).Length) {
+      return "a pair that gives no control a number, or a control given twice";
+    }
 
-  /// <summary>
-  /// The first parameter a look's parameter text does not name, or null; the seed is each take's.
-  /// </summary>
-  private static string? Unlisted(string text) {
-    var listed = text.Split([';'], StringSplitOptions.RemoveEmptyEntries)
-      .Select(static pair => pair.Split('=')[0].Trim())
-      .Append(nameof(BreakwaterParameters.Seed))
-      .ToHashSet();
-
-    return ParameterTable.Names.FirstOrDefault(parameter => !listed.Contains(parameter));
+    return written
+      .Where(pair => !fitted.Controls.TryGetValue(pair.Key, out var held) || held != pair.Value)
+      .Select(static pair => $"{pair.Key}={pair.Value.ToString(CultureInfo.InvariantCulture)}")
+      .FirstOrDefault();
   }
 
   private async Task Shoot(string folder) {
@@ -166,8 +152,14 @@ internal sealed class JudgingRoundScenario : ProvingGroundTestScenario {
     foreach (var (look, index) in round.Looks.Select(static (look, i) => (look, i + 1))) {
       this.Step($"{name}: {look.Name}", index, round.Looks.Length);
 
-      var prefabs = BreakwaterSystem.DebugPrefabs(look.Stones);
-      var parameters = ParameterTable.Read(look.Parameters);
+      if (BreakwaterStyles.Find(look.Style) is not {} style) {
+        this.Check(false, $"{name}: {look.Name} names a style, not \"{look.Style}\".");
+
+        continue;
+      }
+
+      // A style that names its own stones takes none from the round.
+      var prefabs = style.Stones is null ? BreakwaterSystem.DebugPrefabs(look.Stones) : [];
 
       if (prefabs.Contains(Entity.Null)) {
         this.Check(false, $"{name}: the game holds every stone of {look.Name}, {look.Stones}.");
@@ -175,24 +167,37 @@ internal sealed class JudgingRoundScenario : ProvingGroundTestScenario {
         continue;
       }
 
-      if (JudgingRoundScenario.Misread(look.Parameters, parameters) is {} pair) {
-        this.Check(false, $"{name}: {look.Name}'s \"{pair}\" sets a parameter.");
+      var written = LookText.ReadControls(look.Controls);
+
+      var fitted = style.Fit(
+        new BreakwaterLook {
+          Style = style.Id,
+          Controls = written,
+          StonePrefabs = prefabs
+        }
+      );
+
+      if (JudgingRoundScenario.Misread(look.Controls, fitted) is {} misread) {
+        this.Check(
+          false,
+          $"{name}: {style.Id} takes every control of {look.Name} as written, not {misread}."
+        );
 
         continue;
       }
 
       // The baseline is recorded by value, so that a later default leaves it as it was.
       if (look.Name == JudgingRoundScenario.Baseline &&
-        JudgingRoundScenario.Unlisted(look.Parameters) is {} unlisted) {
-        this.Check(false, $"{name}: the baseline lists {unlisted} by value.");
+        style.Controls.FirstOrDefault(control => !written.ContainsKey(control.Id))
+          is {} unlisted) {
+        this.Check(false, $"{name}: the baseline lists {unlisted.Id} by value.");
 
         continue;
       }
 
       foreach (var seed in round.Seeds) {
         var laid = this.Lay(
-          prefabs,
-          parameters with {
+          fitted with {
             Seed = (uint) seed
           }
         );
@@ -245,23 +250,20 @@ internal sealed class JudgingRoundScenario : ProvingGroundTestScenario {
   }
 
   /// <summary>
-  /// Lays every judged site with stones and parameters, a site laid before by an edit; a site that
-  /// lays nothing loses its breakwater, so that no shot shows the take before.
+  /// Lays every judged site with a look, a site laid before by an edit; a site that lays nothing
+  /// loses its breakwater, so that no shot shows the take before.
   /// </summary>
-  private List<(JudgedSite Site, string? Why)> Lay(
-    Entity[] prefabs,
-    BreakwaterParameters parameters
-  ) {
+  private List<(JudgedSite Site, string? Why)> Lay(BreakwaterLook look) {
     var laid = new List<(JudgedSite, string?)>();
 
     foreach (var site in JudgedSites.All) {
       string? why;
 
       if (this.records.TryGetValue(site.Name, out var record)) {
-        why = BreakwaterApi.Edit(record, stonePrefabs: prefabs, parameters: parameters);
+        why = BreakwaterApi.Edit(record, look: look);
       }
       else {
-        var outcome = BreakwaterApi.Create(site.Site.Outline, prefabs, parameters);
+        var outcome = BreakwaterApi.Create(site.Site.Outline, look);
 
         why = outcome.WhyNothing;
         record = outcome.Breakwater;
@@ -350,13 +352,23 @@ internal sealed class JudgingRoundScenario : ProvingGroundTestScenario {
   /// </summary>
   private sealed record RoundFile(LookFile[]? Looks, int[]? Seeds);
 
-  /// <param name="Stones">
-  /// The prefabs' names, as <see cref="BreakwaterSystem.DebugPrefabs"/> takes them.
-  /// </param>
-  /// <param name="Parameters">
-  /// The parameters as <see cref="ParameterTable"/> writes them, read over the defaults.
-  /// </param>
-  private sealed record LookFile(string Name, string Stones, string Parameters);
+  // The game's Json.NET passes null for a constructor parameter whose key the file leaves out,
+  // whatever its default, as a file read through it showed: a key that may be left out is a
+  // property, which keeps its default.
+  /// <param name="Style">The style's id.</param>
+  private sealed record LookFile(string Name, string Style) {
+    /// <summary>
+    /// The style's control values as <see cref="LookText.WriteControls"/> writes them, a control
+    /// left out at its default.
+    /// </summary>
+    public string Controls { get; init; } = "";
+
+    /// <summary>
+    /// The prefabs' names, as <see cref="BreakwaterSystem.DebugPrefabs"/> takes them, for a style
+    /// that takes a choice of stones.
+    /// </summary>
+    public string Stones { get; init; } = "";
+  }
 
   /// <summary>
   /// A round's <c>shots.json</c>, which the judging script reads: what was shot, and each lay.

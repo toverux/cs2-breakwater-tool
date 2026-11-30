@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using BreakwaterTool.Breakwaters;
+using BreakwaterTool.Styles;
 using Colossal.Entities;
 using Colossal.TestFramework;
 using Colossal.UI.Binding;
@@ -23,8 +24,9 @@ using Transform = Game.Objects.Transform;
 namespace BreakwaterTool.Scenarios;
 
 /// <summary>
-/// The look in a new city: the asset menu's ways into the stones, the look kept for the next
-/// session, the plants a breakwater clears and Revert puts back, and a slider on a slow breakwater.
+/// The look in a new city: what the asset menu does on a curated style and its ways into Custom's
+/// stones, the look kept for the next session, the plants a breakwater clears and Revert puts back,
+/// a slider on a slow breakwater, and a switch of style.
 /// The tests run in the order they are declared, each from the tool as the one before left it.
 /// </summary>
 [TestDescriptor($"{nameof(BreakwaterTool)}: Look", ScenarioRegistry.ScenarioCategory)]
@@ -98,23 +100,47 @@ internal sealed class LookScenario : ModTestScenario {
       $"{string.Join(", ", ahead.Select(static tool => tool.GetType().FullName))}."
     );
 
-    if (BreakwaterStyles.Find(BreakwaterStyles.Default) is not {} style) {
-      throw new TestScenarioException($"No built-in style is named {BreakwaterStyles.Default}.");
-    }
-
     // The tool reads the look at its activation, and none is kept.
     BreakwaterToolSystem.DebugForgetLook();
     this.Tool.Toggle();
     await this.WaitFrames(5);
 
-    var stones = this.Breakwaters.Resolve(style.Stones);
+    var stones = this.Breakwaters.DefaultStones;
     var boulder = stones.FirstOrDefault();
     var category = this.CategoryOf(boulder);
 
     this.Check(
-      this.Tool.IsActive && category != Entity.Null && this.Tool.Choice.SequenceEqual(stones),
-      "With no look kept, the tool takes the default style's stones: " +
-      $"{BreakwaterToolSystem.DebugChoice()}, in {this.NameOf(category)}."
+      this.Tool.IsActive &&
+      category != Entity.Null &&
+      this.Tool.Look == BreakwaterStyles.Default.Defaults,
+      "With no look kept, the tool takes the default style as it comes: " +
+      $"{BreakwaterToolSystem.DebugLook()}, its stones in {this.NameOf(category)}."
+    );
+
+    // A curated style names its own stones, so the tool takes no prefab the game offers: the
+    // stones' category, opened, goes to the Object tool with its asset, as from any tool of the
+    // game. Custom, below, keeps the tool through the same opening.
+    await this.RunScript(LookScenario.SelectCategory(category));
+
+    this.Check(
+      !this.Tool.IsActive && toolSystem.activeTool is ObjectToolSystem,
+      "On a curated style, opening the stones' category leaves for the object tool: " +
+      $"{toolSystem.activeTool.toolID}. If not: read how the toolbar offers a category's asset " +
+      "now (ToolbarUISystem.SelectAssetCategory), and follow it in " +
+      "BreakwaterToolSystem.TrySetPrefab."
+    );
+
+    this.Tool.Toggle();
+    await this.WaitFrames(5);
+
+    // Custom opens on the stones of the style left.
+    BreakwaterToolSystem.DebugSetStyle(CustomStyle.Id);
+
+    this.Check(
+      this.Tool.IsActive &&
+      this.Tool.Look.Style is CustomStyle.Id &&
+      this.Tool.Look.StonePrefabs.SequenceEqual(stones),
+      $"Switched to Custom, the tool holds the default style's stones: {this.Chosen()}."
     );
 
     // What the Stones row's add tile sends.
@@ -127,10 +153,10 @@ internal sealed class LookScenario : ModTestScenario {
       this.Shown() == category &&
       this.Tool.IsActive &&
       changes == 0 &&
-      this.Tool.Choice.SequenceEqual(stones),
+      this.Tool.Look.StonePrefabs.SequenceEqual(stones),
       "The add tile opens the stones' category, the tool kept and the stones as they were: shown " +
       $"{this.NameOf(this.Shown())}, active {this.Tool.IsActive}, {changes} changes, stones " +
-      $"{BreakwaterToolSystem.DebugChoice()}."
+      $"{this.Chosen()}."
     );
 
     var stone = this.Prefabs<ObjectData>()
@@ -143,10 +169,10 @@ internal sealed class LookScenario : ModTestScenario {
     changes = await this.RunScript(LookScenario.SelectAsset(stone));
 
     this.Check(
-      this.Tool.IsActive && changes == 1 && this.Tool.Choice.Contains(stone),
+      this.Tool.IsActive && changes == 1 && this.Tool.Look.StonePrefabs.Contains(stone),
       $"A click on another stone of the category, {this.NameOf(stone)}, adds it, the tool kept: " +
       $"active {this.Tool.IsActive}, {changes} changes, " +
-      $"stones {BreakwaterToolSystem.DebugChoice()}."
+      $"stones {this.Chosen()}."
     );
 
     await this.CheckRefusal();
@@ -190,7 +216,7 @@ internal sealed class LookScenario : ModTestScenario {
       .FirstOrDefault(prefab =>
         this.CategoryOf(prefab) == category &&
         this.Breakwaters.CanLay(prefab) &&
-        !this.Tool.Choice.Contains(prefab)
+        !this.Tool.Look.StonePrefabs.Contains(prefab)
       );
 
     var isLeft = this.Offer(unchosen);
@@ -206,7 +232,7 @@ internal sealed class LookScenario : ModTestScenario {
     this.Tool.Toggle();
     await this.WaitFrames(5);
 
-    var chosen = this.Tool.Choice.ToArray();
+    var chosen = this.Tool.Look.StonePrefabs.ToArray();
     var isKept = this.Offer(stone);
 
     await this.WaitFrames(5);
@@ -214,11 +240,11 @@ internal sealed class LookScenario : ModTestScenario {
     this.Check(
       isKept &&
       this.Tool.IsActive &&
-      this.Tool.Choice.SequenceEqual(chosen) &&
+      this.Tool.Look.StonePrefabs.SequenceEqual(chosen) &&
       this.Shown() == category,
       $"A stone already chosen, {this.NameOf(stone)}, offered with no category shown keeps the " +
       $"tool and the stones, and the toolbar shows its category: active {this.Tool.IsActive}, " +
-      $"{toolSystem.activeTool.toolID}, stones {BreakwaterToolSystem.DebugChoice()}, shown " +
+      $"{toolSystem.activeTool.toolID}, stones {this.Chosen()}, shown " +
       $"{this.NameOf(this.Shown())}."
     );
 
@@ -248,42 +274,40 @@ internal sealed class LookScenario : ModTestScenario {
     this.Tool.Toggle();
     await this.WaitFrames(5);
 
-    this.Tool.SetParameter(nameof(BreakwaterParameters.Tumble), 0.35f);
+    this.Tool.SetControl(nameof(BreakwaterParameters.Tumble), 0.35f);
 
-    var parameters = this.Tool.Parameters;
-    var choice = this.Tool.Choice.ToArray();
+    var custom = this.Tool.Look;
 
     this.Check(
       this.Tool.IsActive &&
       this.Tool.Picked == Entity.Null &&
-      parameters != BreakwaterParameters.Default &&
-      choice.Length == 2,
-      "The tool, nothing picked, holds a look of its own: " +
-      $"{BreakwaterToolSystem.DebugLook()}, stones {BreakwaterToolSystem.DebugChoice()}."
+      custom.Parameters is { Tumble: 0.35f } &&
+      custom.StonePrefabs.Count == 2,
+      "The tool, nothing picked, holds a Custom look of its own: " +
+      $"{BreakwaterToolSystem.DebugLook()}."
     );
 
-    this.Tool.Toggle();
-    await this.WaitFrames(5);
+    await this.CheckKept(custom);
 
-    var kept = Mod.Settings.LastLook.Split('|');
+    // A curated style off its defaults is kept as its id and its control values.
+    BreakwaterToolSystem.DebugSetStyle(RockArmour.Id);
+    this.Tool.SetControl(RockArmour.Roughness, 0.5f);
+    this.Tool.SetControl(RockArmour.Slope, 0.5f);
+
+    var curated = this.Tool.Look;
 
     this.Check(
-      !this.Tool.IsActive &&
-      kept[0] == ParameterTable.Write(parameters) &&
-      kept.ElementAtOrDefault(1)?.Split(',').Length == choice.Length,
-      $"Leaving the tool keeps its look in the settings: {Mod.Settings.LastLook}."
+      curated ==
+      BreakwaterStyles.Default.Defaults
+        .With(RockArmour.Roughness, 0.5f)
+        .With(RockArmour.Slope, 0.5f) with {
+        Seed = custom.Seed
+      },
+      "Switched to a curated style, the tool holds its defaults but the controls set since: " +
+      $"{BreakwaterToolSystem.DebugLook()}."
     );
 
-    // As a new session starts: the tool reads the look kept at its first activation.
-    BreakwaterToolSystem.DebugForgetLook();
-    this.Tool.Toggle();
-    await this.WaitFrames(5);
-
-    this.Check(
-      this.Tool.Parameters == parameters && this.Tool.Choice.SequenceEqual(choice),
-      "The next session's tool reads that look back: " +
-      $"{BreakwaterToolSystem.DebugLook()}, stones {BreakwaterToolSystem.DebugChoice()}."
-    );
+    await this.CheckKept(curated);
 
     await this.Finish();
   }
@@ -310,7 +334,7 @@ internal sealed class LookScenario : ModTestScenario {
         middle + new float2(LookScenario.HalfSide, LookScenario.HalfSide),
         middle + new float2(-LookScenario.HalfSide, LookScenario.HalfSide)
       ],
-      this.Tool.Choice
+      this.Tool.Look
     );
 
     await this.WaitFrames(5);
@@ -348,45 +372,45 @@ internal sealed class LookScenario : ModTestScenario {
   [UsedImplicitly]
   private async Task Slider_OnASlowBreakwater_LaysOnceLetGo() {
     var record = this.Tool.Picked;
-    var laid = BreakwaterApi.Read(record)?.Parameters.Irregularity;
+    var laid = this.Roughness(record);
 
     // As slow as a breakwater of thousands of stones, under a drag held still.
     BreakwaterToolSystem.DebugLayoutCost(record, 500.0);
     BreakwaterToolSystem.DebugHoldPointer(true);
-    this.Tool.SetParameter(nameof(BreakwaterParameters.Irregularity), 0.05f);
+    this.Tool.SetControl(RockArmour.Roughness, 0.25f);
     await this.WaitFrames(1);
 
-    var moved = BreakwaterApi.Read(record)?.Parameters.Irregularity;
+    var shown = this.Tool.Look.Controls[RockArmour.Roughness];
+    var moved = this.Roughness(record);
 
     this.Check(
-      this.Tool.Parameters.Irregularity is 0.05f && moved == laid,
-      $"A slider's value shows at once, {this.Tool.Parameters.Irregularity}, and the breakwater " +
-      $"keeps {moved}."
+      shown is 0.25f && moved == laid,
+      $"A slider's value shows at once, {shown}, and the breakwater keeps {moved}."
     );
 
     await this.WaitSeconds(1f);
 
-    var held = BreakwaterApi.Read(record)?.Parameters.Irregularity;
+    var held = this.Roughness(record);
 
     this.Check(held == laid, $"Held still past the rest, the breakwater keeps {held}.");
 
     BreakwaterToolSystem.DebugHoldPointer(false);
     await this.WaitFrames(5);
 
-    var rested = BreakwaterApi.Read(record)?.Parameters.Irregularity;
+    var rested = this.Roughness(record);
 
     BreakwaterToolSystem.DebugHoldPointer(null);
-    this.Check(rested is 0.05f, $"Let go, the breakwater is laid with {rested}.");
+    this.Check(rested is 0.25f, $"Let go, the breakwater is laid with {rested}.");
 
     // A release, then the tool left inside the wait.
-    this.Tool.SetParameter(nameof(BreakwaterParameters.Irregularity), 0.06f);
+    this.Tool.SetControl(RockArmour.Roughness, 0.75f);
     this.Tool.Toggle();
     await this.WaitFrames(5);
 
-    var left = BreakwaterApi.Read(record)?.Parameters.Irregularity;
+    var left = this.Roughness(record);
 
     this.Check(
-      !this.Tool.IsActive && left is 0.06f,
+      !this.Tool.IsActive && left is 0.75f,
       $"Leaving the tool inside the wait lays the value: {left}."
     );
 
@@ -425,90 +449,105 @@ internal sealed class LookScenario : ModTestScenario {
   }
 
   /// <summary>
-  /// A style sets the stones while they are the ones a style set, and leaves stones chosen by hand,
-  /// even when the hand chose another style's set.
+  /// A picked breakwater switched to Custom keeps every stone where it is; switched to a curated
+  /// style it takes that style's defaults and is laid again; and Revert brings back the look and
+  /// the stones it had when picked.
   /// </summary>
   [Test]
   [UsedImplicitly]
-  private async Task Style_SetsTheStonesUntilTheyAreChosenByHand() {
-    // A new session with no look kept, which starts on the default style's stones.
-    BreakwaterToolSystem.DebugForgetLook();
-    Mod.Settings.LastLook = "";
+  private async Task Style_SwitchesAndRevertBringsTheBreakwaterBack() {
+    var record = BreakwaterApi.List()[0];
+
     this.Tool.Toggle();
     await this.WaitFrames(5);
-
-    var first = BreakwaterStyles.All[0];
-    var firstStones = this.Breakwaters.Resolve(first.Stones);
-    var second = BreakwaterStyles.All.First(style =>
-      !this.Breakwaters.Resolve(style.Stones).SequenceEqual(firstStones)
-    );
-    var secondStones = this.Breakwaters.Resolve(second.Stones);
-
-    BreakwaterToolSystem.DebugApplyStyle(second.Name);
-
-    var isSecond = this.IsChoice(secondStones);
-
-    BreakwaterToolSystem.DebugApplyStyle(first.Name);
-
-    var isFirst = this.IsChoice(firstStones);
-
-    this.Check(
-      this.Tool.IsActive && isSecond && isFirst,
-      $"A style sets the stones a style set: {second.Name}'s {isSecond}, then {first.Name}'s " +
-      $"{isFirst}."
-    );
-
-    foreach (var stone in secondStones) {
-      BreakwaterToolSystem.DebugAddStone(stone);
-    }
-
-    foreach (var stone in firstStones.Except(secondStones)) {
-      BreakwaterToolSystem.DebugRemoveStone(stone);
-    }
-
-    BreakwaterToolSystem.DebugApplyStyle(first.Name);
-
-    this.Check(
-      this.IsChoice(secondStones) && this.Tool.Style == first.Name,
-      $"Stones chosen by hand stay through a style, though they are {second.Name}'s set: " +
-      $"{BreakwaterToolSystem.DebugChoice()}, style {this.Tool.Style}."
-    );
-
-    // A breakwater picked on a style's stones, given another style's, then reverted: its stones are
-    // the first style's again, which the next style replaces.
-    var record = BreakwaterApi.List()[0];
-    var edited = BreakwaterApi.Edit(record, stonePrefabs: firstStones);
-
     BreakwaterToolSystem.DebugPick(record);
-    BreakwaterToolSystem.DebugApplyStyle(second.Name);
-    BreakwaterToolSystem.DebugRevert();
+    await this.WaitFrames(5);
 
-    var isReverted = this.IsChoice(firstStones);
+    var picked = BreakwaterApi.Read(record);
+    var stones = this.Breakwaters.DefaultStones;
 
-    BreakwaterToolSystem.DebugApplyStyle(second.Name);
+    BreakwaterToolSystem.DebugSetStyle(CustomStyle.Id);
+    await this.WaitFrames(5);
+
+    var pinned = BreakwaterApi.Read(record);
 
     this.Check(
-      edited is null && isReverted && this.IsChoice(secondStones),
-      $"A style replaces the stones a revert put back: {first.Name}'s set {edited ?? "laid"}, " +
-      $"reverted to it {isReverted}, then {BreakwaterToolSystem.DebugChoice()}."
+      picked is { Look.Style: RockArmour.Id, Stones.Length: > 0 } &&
+      pinned is { Look.Style: CustomStyle.Id } &&
+      pinned.Look.StonePrefabs.SequenceEqual(stones) &&
+      pinned.Stones.SequenceEqual(picked.Stones) &&
+      this.Tool.Look == pinned.Look &&
+      this.Tool.CanRevert,
+      "Switched to Custom, the picked breakwater keeps its stones as they are and takes its " +
+      $"style's own: {pinned?.Stones.Length} of {picked?.Stones.Length} stones, " +
+      $"{BreakwaterToolSystem.DebugLook()}."
+    );
+
+    BreakwaterToolSystem.DebugSetStyle(RockArmour.Id);
+    await this.WaitFrames(5);
+
+    var curated = BreakwaterApi.Read(record);
+
+    var defaults = BreakwaterStyles.Default.Defaults with {
+      Seed = picked?.Look.Seed ?? 0
+    };
+
+    this.Check(
+      curated?.Look == defaults &&
+      curated.Stones.Length > 0 &&
+      !curated.Stones.Intersect(picked?.Stones ?? []).Any(),
+      "Switched to a curated style, it takes the style's defaults and is laid again: " +
+      $"{BreakwaterToolSystem.DebugLook()}, {curated?.Stones.Length} stones."
+    );
+
+    BreakwaterToolSystem.DebugRevert();
+    await this.WaitFrames(5);
+
+    var reverted = BreakwaterApi.Read(record);
+
+    this.Check(
+      reverted?.Look == picked?.Look &&
+      reverted?.Stones.Length == picked?.Stones.Length &&
+      !this.Tool.CanRevert,
+      "Reverted, it has the look and the stones it had when picked: " +
+      $"{BreakwaterToolSystem.DebugLook()}, {reverted?.Stones.Length} stones."
     );
 
     await this.Finish();
   }
 
   /// <summary>
-  /// Find It's Shift-click, which deselects the stones outside its range, then selects the range.
+  /// Find It's Shift-click, which deselects the stones outside its range, then selects the range;
+  /// and its Ctrl-click on a curated style, which changes nothing.
   /// </summary>
   [Test]
   [UsedImplicitly]
   private async Task FindIt_RangeSelect_SetsTheStonesInOneLay() {
     var prefabSystem = this.World.GetExistingSystemManaged<PrefabSystem>();
     var record = BreakwaterApi.List()[0];
+    var stones = this.Breakwaters.DefaultStones;
 
     BreakwaterToolSystem.DebugPick(record);
     await this.WaitFrames(5);
 
-    var chosen = this.Tool.Choice.ToArray();
+    var styled = this.Tool.Look;
+
+    this.Tool.SelectPrefab(prefabSystem.GetPrefab<PrefabBase>(stones[0]));
+    await this.WaitFrames(5);
+
+    this.Check(
+      styled.Style is RockArmour.Id &&
+      this.Tool.Look == styled &&
+      !this.Tool.GetSelectedPrefabs().Any() &&
+      this.Tool.Refusal?.id == "BreakwaterTool.Tool.REFUSED[StyleStones]",
+      "On a curated style, a select from Find It changes nothing and says why, and Find It reads " +
+      $"no prefab as selected: {BreakwaterToolSystem.DebugLook()}, refusal {this.Tool.Refusal?.id}."
+    );
+
+    BreakwaterToolSystem.DebugSetStyle(CustomStyle.Id);
+    await this.WaitFrames(5);
+
+    var chosen = this.Tool.Look.StonePrefabs.ToArray();
     var category = this.CategoryOf(chosen[0]);
     var range = this.Prefabs<ObjectData>()
       .Where(prefab =>
@@ -531,23 +570,66 @@ internal sealed class LookScenario : ModTestScenario {
 
     await this.WaitFrames(5);
 
-    var laid = BreakwaterApi.Read(record)?.StonePrefabs ?? [];
+    var laid = BreakwaterApi.Read(record)?.Look.StonePrefabs ?? [];
     var lays = this.Breakwaters.Revision - revision;
 
     this.Check(
       range.Length == 2 &&
-      this.Tool.Choice.SequenceEqual(range) &&
+      this.Tool.Look.StonePrefabs.SequenceEqual(range) &&
       laid.SequenceEqual(range) &&
       lays <= 2,
       $"A range selected in Find It sets the stones to it in one lay: stones " +
-      $"{BreakwaterToolSystem.DebugChoice()}, {laid.Length} laid, revision +{lays}."
+      $"{this.Chosen()}, {laid.Count} laid, revision +{lays}."
     );
 
     await this.Finish();
   }
 
-  private bool IsChoice(Entity[] stones) =>
-    this.Tool.Choice.Count == stones.Length && stones.All(this.Tool.Choice.Contains);
+  /// <summary>
+  /// Leaves the tool, checks the settings keep its look, then starts as a new session does and
+  /// checks the tool reads that look back.
+  /// </summary>
+  private async Task CheckKept(BreakwaterLook look) {
+    this.Tool.Toggle();
+    await this.WaitFrames(5);
+
+    var kept = LookText.Read(Mod.Settings.LastLook);
+
+    this.Check(
+      !this.Tool.IsActive &&
+      kept?.Look.Style == look.Style &&
+      kept.Value.Stones.Length == look.StonePrefabs.Count,
+      $"Leaving the tool keeps its look in the settings: {Mod.Settings.LastLook}."
+    );
+
+    // The tool reads the look kept at its first activation.
+    BreakwaterToolSystem.DebugForgetLook();
+    this.Tool.Toggle();
+    await this.WaitFrames(5);
+
+    this.Check(
+      this.Tool.Look == look,
+      $"The next session's tool reads that look back: {BreakwaterToolSystem.DebugLook()}."
+    );
+  }
+
+  /// <summary>
+  /// The value a breakwater's record holds of the default style's roughness.
+  /// </summary>
+  private float? Roughness(Entity record) =>
+    BreakwaterApi.Read(record)?.Look.Controls.TryGetValue(RockArmour.Roughness, out var value)
+      is true
+      ? value
+      : null;
+
+  /// <summary>
+  /// The stones the tool's look holds, by prefab name.
+  /// </summary>
+  private string Chosen() =>
+    string.Join(
+      ", ",
+      this.Tool.Look.StonePrefabs.Select(this.NameOf)
+    );
 
   /// <summary>
   /// Every binding the game's UI holds, by path, through the composites systems nest.
@@ -602,7 +684,7 @@ internal sealed class LookScenario : ModTestScenario {
   /// </summary>
   private async Task CheckRefusal() {
     var stones = this.Shown();
-    var choice = this.Tool.Choice.ToArray();
+    var choice = this.Tool.Look.StonePrefabs.ToArray();
 
     var tree = this.Prefabs<TreeData>()
       .FirstOrDefault(prefab =>
@@ -624,7 +706,7 @@ internal sealed class LookScenario : ModTestScenario {
       this.Tool.IsActive &&
       this.Tool.Refusal?.id == "BreakwaterTool.Tool.REFUSED[NotAStone]" &&
       changes == 0 &&
-      this.Tool.Choice.SequenceEqual(choice),
+      this.Tool.Look.StonePrefabs.SequenceEqual(choice),
       $"A click on {this.NameOf(tree)} is refused, the tool kept: active {this.Tool.IsActive}, " +
       $"refusal {this.Tool.Refusal?.id}, {changes} changes."
     );

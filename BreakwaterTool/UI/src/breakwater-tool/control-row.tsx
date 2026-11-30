@@ -4,7 +4,7 @@ import * as bindings from '../utils/bindings';
 import { Slider } from '../vanilla-modules/game-ui/common/input/slider/slider';
 import { toolOptionsClasses } from '../vanilla-modules/game-ui/game/components/tool-options/mouse-tool-options/mouse-tool-options';
 import { Row } from './row';
-import * as styles from './parameter-row.module.scss';
+import * as styles from './control-row.module.scss';
 
 const PERCENT = 100;
 
@@ -14,42 +14,29 @@ const PERCENT = 100;
  */
 const RELAY_DELAY = 100;
 
-export type ParameterUnit = 'percent' | 'degrees' | 'metres';
+export interface ControlRowProps {
+  /**
+   * The id of the style that declares the control, which its locale keys carry.
+   */
+  readonly styleId: string;
 
-export interface ParameterRowProps {
-  readonly name: bindings.ParameterName;
+  readonly control: bindings.StyleControl;
 
   /**
-   * The parameter as the look holds it.
+   * The control's value as the look holds it.
    */
   readonly value: number;
-
-  readonly min: number;
-
-  readonly max: number;
-
-  /**
-   * What a move of the slider snaps to, in the parameter's own unit.
-   */
-  readonly step: number;
-
-  readonly unit: ParameterUnit;
 }
 
 /**
- * A layout parameter as a row of the tool options panel: its name, its value, and a slider that
- * sets it as it is dragged, at most once per `RELAY_DELAY`, so that the picked breakwater
- * follows the pointer; what it does shows beside the panel while the pointer is on the row.
+ * A style's control as a row of the tool options panel: its name, its value, and a slider that sets
+ * it as it is dragged, at most once per `RELAY_DELAY`, so that the picked breakwater follows the
+ * pointer; what it does shows beside the panel while the pointer is on the row.
  */
-export function ParameterRow({
-  name,
-  value,
-  min,
-  max,
-  step,
-  unit
-}: Readonly<ParameterRowProps>): ReactElement {
+export function ControlRow({ styleId, control, value }: Readonly<ControlRowProps>): ReactElement {
   const translate = useTranslate();
+
+  const { id, from, to, step, unit } = control;
 
   // The value under the pointer while it drags, which the row shows in place of the look's.
   const [dragged, setDragged] = useState<number>();
@@ -70,10 +57,10 @@ export function ParameterRow({
     }
 
     sent.current = draggedRef.current;
-    bindings.setParameter(name, draggedRef.current);
+    bindings.setControl(id, draggedRef.current);
 
     return true;
-  }, [name]);
+  }, [id]);
 
   useEffect(
     () => () => {
@@ -87,15 +74,15 @@ export function ParameterRow({
   // The game's slider gives its range and how far along it the pointer is, from 0 to 1.
   const snap = useCallback(
     (start: number, end: number, fraction: number) =>
-      Math.min(end, Math.max(start, start + Math.round((fraction * (end - start)) / step) * step)),
+      clamp(start + Math.round((fraction * (end - start)) / step) * step, start, end),
     [step]
   );
 
   const onChange = useCallback(
     (changed: number) => {
-      // A change outside a drag, as a step from the keyboard, sets the parameter at once.
+      // A change outside a drag, as a step from the keyboard, sets the control at once.
       if (!isDragging.current) {
-        bindings.setParameter(name, changed);
+        bindings.setControl(id, changed);
 
         return;
       }
@@ -114,7 +101,7 @@ export function ParameterRow({
         }, RELAY_DELAY);
       }
     },
-    [name, send]
+    [id, send]
   );
 
   const onDragStart = useCallback(() => {
@@ -136,21 +123,22 @@ export function ParameterRow({
     setDragged(undefined);
   }, [send]);
 
-  // A value past the slider's range, as a style or another mod can set, shows as it is.
+  // A value past the slider's range, as another style's look or another mod can set, shows as it
+  // is.
   const shown = dragged ?? value;
 
   return (
     <Row
-      title={translate(`BreakwaterTool.Tool.PARAMETER[${name}]`)}
-      description={translate(`BreakwaterTool.Tool.PARAMETER_DESCRIPTION[${name}]`)}>
-      <div className={styles.parameterRowValue}>{FORMATS[unit](shown)}</div>
+      title={translate(`BreakwaterTool.Style.CONTROL[${styleId}][${id}]`)}
+      description={translate(`BreakwaterTool.Style.CONTROL_DESCRIPTION[${styleId}][${id}]`)}>
+      <div className={styles.controlRowValue}>{FORMATS[unit](shown)}</div>
 
       <Slider
-        className={`${toolOptionsClasses.slider} ${styles.parameterRowSlider}`}
-        focusKey={`parameter-${name}`}
-        start={min}
-        end={max}
-        value={Math.min(max, Math.max(min, shown))}
+        className={`${toolOptionsClasses.slider} ${styles.controlRowSlider}`}
+        focusKey={`control-${id}`}
+        start={from}
+        end={to}
+        value={clamp(shown, from, to)}
         gamepadStep={step}
         valueTransformer={snap}
         onChange={onChange}
@@ -162,10 +150,14 @@ export function ParameterRow({
 }
 
 /**
- * A parameter's value as the row shows it, by unit; metres to a tenth.
+ * A control's value as the row shows it, by unit; metres to a tenth.
  */
-const FORMATS: Readonly<Record<ParameterUnit, (value: number) => string>> = {
-  percent: value => `${Math.round(value * PERCENT)} %`,
-  degrees: value => `${Math.round(value)}°`,
-  metres: value => `${value.toFixed(1)} m`
+const FORMATS: Readonly<Record<bindings.ControlUnit, (value: number) => string>> = {
+  Percent: value => `${Math.round(value * PERCENT)} %`,
+  Degrees: value => `${Math.round(value)}°`,
+  Metres: value => `${value.toFixed(1)} m`
 };
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}

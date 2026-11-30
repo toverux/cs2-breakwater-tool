@@ -1,7 +1,17 @@
 @use "../common";
+@use "../vanilla-vars" as vanilla;
 
 .row {
   @include common.stable-class;
+
+  // The game's hover tint, which tells the whole row answers a click.
+  &--selectable {
+    @include common.stable-class;
+
+    &:hover {
+      background-color: vanilla.$menu-hover-color;
+    }
+  }
 
   // The balloon is narrower than the room the game leaves on the panel's left: a balloon that
   // does not fit on its side is moved to the other, over the map.

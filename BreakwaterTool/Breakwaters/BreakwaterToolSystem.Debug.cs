@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using BreakwaterTool.Gestures;
+using BreakwaterTool.Styles;
 using Game.Input;
 using Game.Prefabs;
 using Game.Simulation;
@@ -68,29 +69,17 @@ namespace BreakwaterTool.Breakwaters {
     partial void OnLabelRead(string name, IProxyAction? state) => this.labelsRead[name] = state;
 
     /// <summary>
-    /// The chosen stones, by prefab name.
-    /// </summary>
-    internal static string DebugChoice() =>
-      string.Join(
-        ", ",
-        BreakwaterToolSystem.Instance.GetSelectedPrefabs().Select(static prefab => prefab.name)
-      );
-
-    /// <summary>
-    /// The look on one line: the style it is and the stones a style set last, the parameters,
-    /// whether the picked breakwater's toe was picked by hand, and whether its ground changed.
+    /// The look on one line, as the settings keep it, its stones by prefab name; then whether the
+    /// picked breakwater's toe was picked by hand, and whether its ground changed.
     /// </summary>
     internal static string DebugLook() {
       var tool = BreakwaterToolSystem.Instance;
 
-      var names = tool.styleStones?.Select(stone =>
+      var stones = tool.Look.StonePrefabs.Select(stone =>
         tool.prefabSystem.GetPrefab<PrefabBase>(stone).name
       );
 
-      var remembered = names is null ? "none" : $"[{string.Join(", ", names)}]";
-
-      return $"style {tool.Style ?? "none"}, style stones {remembered}, " +
-        $"{ParameterTable.Write(tool.Parameters)}, " +
+      return $"{LookText.Write(tool.Look, stones)}, " +
         $"toe by hand {tool.gestures.Toe is not null}, outdated {tool.IsOutdated}, " +
         $"revision {tool.LookRevision}";
     }
@@ -103,8 +92,7 @@ namespace BreakwaterTool.Breakwaters {
       var tool = BreakwaterToolSystem.Instance;
 
       tool.isLookLoaded = false;
-      tool.Parameters = BreakwaterParameters.Default;
-      tool.choice.Clear();
+      tool.ShowLook(BreakwaterStyles.Default.Defaults);
     }
 
     /// <summary>
@@ -128,11 +116,10 @@ namespace BreakwaterTool.Breakwaters {
 
     partial void OnPointerRead(ref bool isHeld) => isHeld = this.pointerHeld ?? isHeld;
 
-    internal static void DebugSetParameter(string name, float value) =>
-      BreakwaterToolSystem.Instance.SetParameter(name, value);
+    internal static void DebugSetControl(string id, float value) =>
+      BreakwaterToolSystem.Instance.SetControl(id, value);
 
-    internal static void DebugApplyStyle(string name) =>
-      BreakwaterToolSystem.Instance.ApplyStyle(name);
+    internal static void DebugSetStyle(string id) => BreakwaterToolSystem.Instance.SetStyle(id);
 
     internal static void DebugReshuffle() => BreakwaterToolSystem.Instance.Reshuffle();
 
@@ -187,7 +174,7 @@ namespace BreakwaterTool.Breakwaters {
     /// a city of many: each a ring of 12 points, 20 m across.
     /// </summary>
     internal static int DebugMany(float x, float z, int side) {
-      var stones = BreakwaterToolSystem.Instance.choice;
+      var look = BreakwaterToolSystem.Instance.Look;
       var laid = 0;
 
       for (var i = 0; i < side; i++) {
@@ -200,7 +187,7 @@ namespace BreakwaterTool.Breakwaters {
             )
             .ToArray();
 
-          laid += BreakwaterApi.Create(ring, stones).WhyNothing is null ? 1 : 0;
+          laid += BreakwaterApi.Create(ring, look).WhyNothing is null ? 1 : 0;
         }
       }
 
@@ -209,7 +196,8 @@ namespace BreakwaterTool.Breakwaters {
 
     /// <summary>
     /// Starts a scripted drag of a slider on the picked breakwater, as the panel sends it: a quiet
-    /// second, then a set of Irregularity every 100 ms of real time, then a quiet second.
+    /// second, then a set of its style's first slider every 100 ms of real time, then a quiet
+    /// second.
     /// <see cref="DebugBenchResult"/> reads its frames once it ends.
     /// </summary>
     internal static void DebugBench(int sets) =>
@@ -296,12 +284,26 @@ namespace BreakwaterTool.Breakwaters {
         this.during.Add(frame);
 
         if (this.sent < sets && elapsed >= DragBench.Quiet + (this.sent * DragBench.Interval)) {
+          var slider = BreakwaterStyles.Find(tool.Look.Style)
+            ?.Controls.FirstOrDefault(static control => control.Options.Count == 0);
+
+          // A look with no slider has nothing to drag.
+          if (slider is null) {
+            this.isDone = true;
+
+            return;
+          }
+
+          // A step inside the range, then back: a set of the value the look holds lays nothing.
+          var stepped = slider.Default - slider.Step >= slider.Min
+            ? slider.Default - slider.Step
+            : slider.Default + slider.Step;
+
           var watch = Stopwatch.StartNew();
 
-          // The value the look does not hold, as a set of the value it holds lays nothing.
-          tool.SetParameter(
-            nameof(BreakwaterParameters.Irregularity),
-            tool.Parameters.Irregularity is 0.04f ? 0.03f : 0.04f
+          tool.SetControl(
+            slider.Id,
+            tool.Look.Controls[slider.Id] == slider.Default ? stepped : slider.Default
           );
 
           this.layouts.Add(watch.Elapsed.TotalMilliseconds);

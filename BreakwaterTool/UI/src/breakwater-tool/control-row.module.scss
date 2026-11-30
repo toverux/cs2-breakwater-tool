@@ -1,7 +1,7 @@
 @use "../common";
 @use "../vanilla-vars" as vanilla;
 
-.parameterRow {
+.controlRow {
   &-value {
     @include common.stable-class;
 

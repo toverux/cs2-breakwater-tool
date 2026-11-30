@@ -31,7 +31,12 @@ internal enum LayoutVerdict {
   /// The estimate of the stones, or the stones laid, exceed <see cref="BreakwaterLayout.Guard"/>:
   /// nothing is laid.
   /// </summary>
-  OverGuard
+  OverGuard,
+
+  /// <summary>
+  /// The look's style is one this build does not know, so nothing says what to lay.
+  /// </summary>
+  UnknownStyle
 }
 
 /// <summary>
@@ -84,6 +89,7 @@ internal sealed class LayoutResult {
         ? $"about {this.Estimate} stones, over the limit of {BreakwaterLayout.Guard}"
         // Laying stopped at the guard, short of what the polygon holds.
         : $"more stones than the limit of {BreakwaterLayout.Guard}",
+      LayoutVerdict.UnknownStyle => "its style is unknown to this version of the mod",
       _ => this.Verdict.ToString()
     };
 }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using BreakwaterTool.Layout;
+using BreakwaterTool.Styles;
 using Game.Prefabs;
 using Unity.Collections;
 using Unity.Entities;
@@ -15,7 +16,8 @@ namespace BreakwaterTool.Breakwaters;
 /// A stone is a static object with a mesh, no plant, no building and no random prefab; a random
 /// prefab in a choice lays the stones it lists, never itself.
 /// </summary>
-internal sealed class StoneCatalog(PrefabSystem prefabSystem, EntityManager entityManager) {
+internal sealed class StoneCatalog(PrefabSystem prefabSystem, EntityManager entityManager)
+  : IStoneCatalog {
   // [PERF] Read once per prefab, in place of at each lay: a mesh does not change for the session.
   private readonly Dictionary<Entity, StoneShape> shapes = [];
 
@@ -23,7 +25,7 @@ internal sealed class StoneCatalog(PrefabSystem prefabSystem, EntityManager enti
   /// The prefab entities of a list of prefab ids, each as <see cref="Id"/> writes it or a static
   /// object's bare name, those the game lacks left out.
   /// </summary>
-  internal Entity[] Resolve(IEnumerable<string> ids) => [
+  public Entity[] Resolve(IEnumerable<string> ids) => [
     .. ids
       .Select(static id => StoneCatalog.Parse(id.Trim()))
       .Select(id => prefabSystem.TryGetPrefab(id, out var prefab) &&
@@ -49,7 +51,7 @@ internal sealed class StoneCatalog(PrefabSystem prefabSystem, EntityManager enti
   /// <summary>
   /// The stones a choice lays, each once, in the choice's order.
   /// </summary>
-  internal List<Entity> Expand(IEnumerable<Entity> choice) =>
+  public List<Entity> Expand(IEnumerable<Entity> choice) =>
     choice
       .SelectMany(prefab => entityManager.HasBuffer<PlaceholderObjectElement>(prefab)
         ? entityManager.GetBuffer<PlaceholderObjectElement>(prefab, true)
@@ -76,7 +78,7 @@ internal sealed class StoneCatalog(PrefabSystem prefabSystem, EntityManager enti
   /// <summary>
   /// A stone's shape, from all its meshes at their place in the prefab.
   /// </summary>
-  internal StoneShape Shape(Entity prefab) {
+  public StoneShape Shape(Entity prefab) {
     if (this.shapes.TryGetValue(prefab, out var known)) {
       return known;
     }

@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using BreakwaterTool.Breakwaters;
+using BreakwaterTool.Styles;
 using Colossal.Serialization.Entities;
 using Unity.Entities;
 using Unity.Mathematics;
@@ -17,67 +18,64 @@ public sealed class SerializedTypesTests {
   [Fact]
   public void BreakwaterRecord_WrittenThenRead_IsEqual() {
     // Every field off its default, so that a field read into another shows.
-    var parameters = new BreakwaterParameters {
-      Density = 2.5f,
-      Embed = 0.6f,
-      Irregularity = 0.05f,
-      Seed = 42,
-      RowRatio = 0.8f,
-      LevelTops = 0.3f,
-      IsLongAxisAcross = true,
-      FollowSlope = 0.7f,
-      TurnJitter = 12f,
-      SizeTolerance = 0.2f,
-      Mixing = 0.4f,
-      Layers = 2,
-      UnderLayerDepth = 0.5f,
-      Tumble = 0.1f,
-      ToeShare = 0.3f,
-      LevelHeight = 3f,
-      ToeCarry = 45f,
-      HasFlushEnds = false
-    };
-
     var state = new BreakwaterState(
       [float2.zero],
-      [],
-      parameters,
+      new BreakwaterLook {
+        Style = "AStyle",
+        Seed = 42
+      },
       StoneProtectionKind.Anarchy,
       [true],
       0xFEDC_BA98_7654_3210UL
     );
 
-    var (written, read) = SerializedTypesTests.RoundTrip(
+    var (_, read) = SerializedTypesTests.RoundTrip(
       new BreakwaterRecord(state),
       typeof(int),
-      typeof(float),
-      typeof(float),
-      typeof(float),
+      typeof(string),
       typeof(uint),
-      typeof(float),
-      typeof(float),
-      typeof(bool),
-      typeof(float),
-      typeof(float),
-      typeof(float),
-      typeof(float),
-      typeof(int),
-      typeof(float),
-      typeof(float),
-      typeof(float),
-      typeof(float),
-      typeof(float),
-      typeof(bool),
       typeof(byte),
       typeof(bool),
       typeof(ulong)
     );
 
-    Assert.Equal(parameters, read.Parameters);
+    Assert.Equal("AStyle", read.style.ToString());
+    Assert.Equal(42u, read.seed);
     Assert.Equal(StoneProtectionKind.Anarchy, read.protection);
     Assert.True(read.isToeByHand);
     Assert.Equal(0xFEDC_BA98_7654_3210UL, read.groundHash);
-    Assert.Equal((byte) 1, written[^3]);
+  }
+
+  [Fact]
+  public void BreakwaterRecord_OfAnIdTooLongToHold_NamesNoStyle() {
+    // No build writes one; a save edited by hand may hold one.
+    var id = new string('x', 200);
+
+    var record = new BreakwaterRecord(
+      new BreakwaterState(
+        [float2.zero],
+        new BreakwaterLook {
+          Style = id
+        },
+        StoneProtectionKind.Anarchy
+      )
+    );
+
+    Assert.StartsWith(record.style.ToString(), id);
+    Assert.Null(BreakwaterStyles.Find(record.style.ToString()));
+  }
+
+  [Fact]
+  public void BreakwaterControlValue_WrittenThenRead_IsEqual() {
+    var (_, read) = SerializedTypesTests.RoundTrip(
+      new BreakwaterControlValue("AControl", 0.35f),
+      typeof(int),
+      typeof(string),
+      typeof(float)
+    );
+
+    Assert.Equal("AControl", read.control.ToString());
+    Assert.Equal(0.35f, read.value);
   }
 
   [Fact]

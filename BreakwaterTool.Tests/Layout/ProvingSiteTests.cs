@@ -1,14 +1,15 @@
-using System.Collections.Generic;
 using System.Linq;
 using BreakwaterTool.Layout;
 using BreakwaterTool.Scenarios.Ground;
+using BreakwaterTool.Styles;
 using BreakwaterTool.Tests.Scenarios.Ground;
 using Xunit;
 
 namespace BreakwaterTool.Tests.Layout;
 
 /// <summary>
-/// The layout's invariants on every site of the proving ground, and each site's picture.
+/// The layout's invariants on every site of the proving ground, by the site's own look and by each
+/// curated style at each end of each of its controls, and the sites' pictures.
 /// </summary>
 public sealed class ProvingSiteTests {
   /// <summary>
@@ -17,50 +18,37 @@ public sealed class ProvingSiteTests {
   private const int PictureLimit = 5000;
 
   /// <summary>
-  /// Each end of the controls Rock armour declares, as the layout parameters it moves from the
-  /// defaults, where each control's other end stands.
+  /// The most room the barest point of a layout may leave, in stones: where rows of two sides meet
+  /// at an angle, the places they lose would leave more.
   /// </summary>
-  private static readonly Dictionary<string, BreakwaterParameters> ControlEnds = new() {
-    // At a quarter of the density, the spacings double.
-    ["density-lowest"] = BreakwaterParameters.Default with {
-      Density = 0.25f * BreakwaterParameters.Default.Density
-    },
-    // The loosest order whose stones keep their spacing on every site: a looser one, or one
-    // tumbling more, lays two tall crates too close on the largest sites, by a few centimetres.
-    ["order-rough"] = BreakwaterParameters.Default with {
-      TurnJitter = 45f,
-      Irregularity = 0.05f,
-      LevelTops = 0f,
-      Tumble = 0.03f
-    },
-    ["variety-none"] = BreakwaterParameters.Default with {
-      Mixing = 0f
-    },
-    ["variety-all"] = BreakwaterParameters.Default with {
-      Mixing = 1f
-    },
-    ["root-wrapped"] = BreakwaterParameters.Default with {
-      ToeCarry = 0f
-    },
-    // The fixture stones keep their footprint at any embed, where the game's narrow with depth and
-    // the layout spaces them closer: off-engine, the embed moves the stones only up and down.
-    ["embed-proud"] = BreakwaterParameters.Default with {
-      Embed = 0.25f
-    },
-    ["embed-buried"] = BreakwaterParameters.Default with {
-      Embed = 0.75f
-    },
-    ["slope-upright"] = BreakwaterParameters.Default with {
-      FollowSlope = 0f
-    }
-  };
+  private const float MostRoom = 1.3f;
 
   public static TheoryData<string> Sites { get; } = [
     .. ProvingSites.All.Select(static site => site.Name)
   ];
 
-  public static TheoryData<string, string> SitesAtControlEnds { get; } =
-    ProvingSiteTests.EverySiteAtEveryControlEnd();
+  /// <summary>
+  /// Every site with each style pictured on it: each curated style, at its defaults, and Custom
+  /// where the site's own look is Custom's.
+  /// </summary>
+  public static TheoryData<string, string> SitesInStyles { get; } = [
+    .. from site in ProvingSites.All
+    from style in CuratedStyles.All
+      .Select(static style => style.Id)
+      .Append(site.Look(FixtureStones.Catalog).Style)
+      .Distinct()
+    select (site.Name, style)
+  ];
+
+  /// <summary>
+  /// Every site with each end of each control of each curated style, but the end the control stands
+  /// at by default.
+  /// </summary>
+  public static TheoryData<string, string, string, float> SitesAtControlEnds { get; } = [
+    .. from site in ProvingSites.All
+    from end in CuratedStyles.ControlEnds
+    select (site.Name, end.Style, end.Control, end.End)
+  ];
 
   [Theory]
   [MemberData(nameof(ProvingSiteTests.Sites))]
@@ -82,14 +70,10 @@ public sealed class ProvingSiteTests {
   [MemberData(nameof(ProvingSiteTests.Sites))]
   public void Lay_Site_KeepsTheInvariants(string name) {
     var site = ProvingSites.Named(name);
+    var (shapes, parameters) = GroundFixture.Resolve(site.Look(FixtureStones.Catalog));
 
     Assert.Null(
-      LayoutInvariants.Breach(
-        site.Outline,
-        GroundFixture.Layout(site),
-        FixtureStones.For(site.Stones),
-        site.Parameters
-      )
+      LayoutInvariants.Breach(site.Outline, GroundFixture.Layout(site), shapes, parameters)
     );
   }
 
@@ -103,24 +87,24 @@ public sealed class ProvingSiteTests {
       return;
     }
 
-    var (rooms, _) = LayoutInvariants.Barest(
-      site.Outline,
-      result,
-      FixtureStones.For(site.Stones),
-      site.Parameters
-    );
+    var (shapes, parameters) = GroundFixture.Resolve(site.Look(FixtureStones.Catalog));
+    var (rooms, _) = LayoutInvariants.Barest(site.Outline, result, shapes, parameters);
 
-    // Where rows of two sides meet at an angle, the places they lose would leave more.
-    Assert.InRange(rooms, 0f, 1.3f);
+    Assert.InRange(rooms, 0f, ProvingSiteTests.MostRoom);
   }
 
   [Theory]
   [MemberData(nameof(ProvingSiteTests.SitesAtControlEnds))]
-  public void Lay_SiteAtAControlEnd_KeepsTheInvariantsAndLeavesNoHole(string name, string end) {
+  public void Lay_SiteAtAControlEnd_KeepsTheInvariantsAndLeavesNoHole(
+    string name,
+    string style,
+    string control,
+    float end
+  ) {
     var site = ProvingSites.Named(name);
-    var shapes = FixtureStones.For(site.Stones);
-    var parameters = ProvingSiteTests.ControlEnds[end];
-    var result = BreakwaterLayout.Lay(site.Outline, shapes, parameters, GroundFixture.Host);
+    var look = BreakwaterStyles.Find(style)!.Defaults.With(control, end);
+    var (shapes, parameters) = GroundFixture.Resolve(look);
+    var result = GroundFixture.Lay(site, look);
 
     // Whatever the verdict: a site over the guard at the default may lay at a lower density.
     Assert.Null(LayoutInvariants.Breach(site.Outline, result, shapes, parameters));
@@ -129,7 +113,7 @@ public sealed class ProvingSiteTests {
       Assert.InRange(
         LayoutInvariants.Barest(site.Outline, result, shapes, parameters).Rooms,
         0f,
-        1.3f
+        ProvingSiteTests.MostRoom
       );
     }
   }
@@ -140,17 +124,12 @@ public sealed class ProvingSiteTests {
     var site = ProvingSites.Named(name);
     var result = GroundFixture.Layout(site);
 
-    if (result.Verdict is not LayoutVerdict.Laid ||
-      result.Stones.Count > ProvingSiteTests.PictureLimit) {
+    if (!ProvingSiteTests.IsPictured(result)) {
       return;
     }
 
-    var share = BrickBond.BrokenShare(
-      site.Outline,
-      result,
-      FixtureStones.For(site.Stones),
-      site.Parameters
-    );
+    var (shapes, parameters) = GroundFixture.Resolve(site.Look(FixtureStones.Catalog));
+    var share = BrickBond.BrokenShare(site.Outline, result, shapes, parameters);
 
     Assert.InRange(share, 0f, BrickBond.MostBroken);
   }
@@ -164,37 +143,32 @@ public sealed class ProvingSiteTests {
   }
 
   [Theory]
-  [MemberData(nameof(ProvingSiteTests.Sites))]
-  public void Lay_Site_MatchesItsApprovedPicture(string name) {
+  [MemberData(nameof(ProvingSiteTests.SitesInStyles))]
+  public void Lay_SiteInAStyle_MatchesItsApprovedPicture(string name, string style) {
     var site = ProvingSites.Named(name);
-    var result = GroundFixture.Layout(site);
 
-    if (result.Verdict is not LayoutVerdict.Laid ||
-      result.Stones.Count > ProvingSiteTests.PictureLimit) {
+    // The sites pictured are the same for every style: those whose own look is one to look at.
+    if (!ProvingSiteTests.IsPictured(GroundFixture.Layout(site))) {
       return;
     }
 
-    var footprints = LayoutPicture.Footprints(
-      result.Stones,
-      FixtureStones.For(site.Stones),
-      site.Parameters.Embed
-    );
+    var own = site.Look(FixtureStones.Catalog);
+    var look = own.Style == style ? own : BreakwaterStyles.Find(style)!.Defaults;
+    var (shapes, parameters) = GroundFixture.Resolve(look);
+    var result = GroundFixture.Lay(site, look);
+
+    Assert.Equal(LayoutVerdict.Laid, result.Verdict);
 
     PictureApproval.Verify(
-      name,
-      LayoutPicture.Render(site.Outline, result.ToeEdges, ("laid", footprints))
+      $"{style}-{name}",
+      LayoutPicture.Render(
+        site.Outline,
+        result.ToeEdges,
+        ("laid", LayoutPicture.Footprints(result.Stones, shapes, parameters.Embed))
+      )
     );
   }
 
-  private static TheoryData<string, string> EverySiteAtEveryControlEnd() {
-    var data = new TheoryData<string, string>();
-
-    foreach (var site in ProvingSites.All) {
-      foreach (var end in ProvingSiteTests.ControlEnds.Keys) {
-        data.Add(site.Name, end);
-      }
-    }
-
-    return data;
-  }
+  private static bool IsPictured(LayoutResult result) =>
+    result.Verdict is LayoutVerdict.Laid && result.Stones.Count <= ProvingSiteTests.PictureLimit;
 }

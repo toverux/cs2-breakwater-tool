@@ -59,7 +59,6 @@ internal static class ProvingSites {
         new Formula {
           Name = "revetment",
           Shows = "a bank falling one in two from the land into the sea",
-          Stones = SiteStones.Boulders,
           Relief = static (_, v) => ProvingGround.Coast(v),
           Outline = [(-30, -16), (30, -16), (30, 6), (-30, 6)]
         }
@@ -68,7 +67,7 @@ internal static class ProvingSites {
         new Formula {
           Name = "corner-toe",
           Shows = "a slope falling across the outline, whose low part is a corner",
-          Stones = SiteStones.Crates,
+          CustomStone = FixtureStones.Crate,
           Relief = static (u, v) => ProvingGround.SeaFloor + (0.1 * (20 - u)) + (0.3 * (v + 5)),
           Outline = [(-20, -5), (20, -5), (20, 5), (-20, 5)]
         }
@@ -77,7 +76,6 @@ internal static class ProvingSites {
         new Formula {
           Name = "level",
           Shows = "level ground, every edge a toe",
-          Stones = SiteStones.Boulders,
           Relief = static (_, _) => ProvingGround.Land,
           Outline = [(-15, 10), (15, 10), (15, 30), (-15, 30)]
         }
@@ -86,7 +84,6 @@ internal static class ProvingSites {
         new Formula {
           Name = "jetty",
           Shows = "a ridge out to sea, rows up both flanks to the spine and round the head",
-          Stones = SiteStones.Boulders,
           Relief = (u, v) => ProvingSites.Jetty(u, v, jetty),
           Outline = ProvingSites.Band(jetty, 24)
         }
@@ -95,7 +92,6 @@ internal static class ProvingSites {
         new Formula {
           Name = "bend",
           Shows = "a jetty turning a quarter circle, rows fanning out and closing up",
-          Stones = SiteStones.Boulders,
           Relief = (u, v) => ProvingSites.Jetty(u, v, bend),
           Outline = ProvingSites.Band(bend, 24)
         }
@@ -104,7 +100,7 @@ internal static class ProvingSites {
         new Formula {
           Name = "inlet",
           Shows = "a narrow notch up the bank, which the rows break across",
-          Stones = SiteStones.Crates,
+          CustomStone = FixtureStones.Crate,
           Relief = static (_, v) => ProvingGround.Coast(v),
           Outline = [(-30, -16), (-2, -16), (-2, 2), (2, 2), (2, -16), (30, -16), (30, 6), (-30, 6)]
         }
@@ -113,7 +109,7 @@ internal static class ProvingSites {
         new Formula {
           Name = "steep",
           Shows = "a slope of one in one, whose rows outnumber the guard's estimate",
-          Stones = SiteStones.Crates,
+          CustomStone = FixtureStones.Crate,
           Relief = static (_, v) => Math.Min(Math.Max(ProvingGround.SeaFloor + v + 70, 70), 210),
           Outline = [(-95, -70), (95, -70), (95, 70), (-95, 70)],
           Verdict = LayoutVerdict.OverGuard
@@ -123,7 +119,7 @@ internal static class ProvingSites {
         new Formula {
           Name = "oversize",
           Shows = "an outline whose area alone is over the guard",
-          Stones = SiteStones.Crates,
+          CustomStone = FixtureStones.Crate,
           Relief = static (_, _) => ProvingGround.Land,
           Outline = [(-150, -150), (150, -150), (150, 150), (-150, 150)],
           Verdict = LayoutVerdict.OverGuard
@@ -133,7 +129,6 @@ internal static class ProvingSites {
         new Formula {
           Name = "noise",
           Shows = "rough ground under an irregular outline",
-          Stones = SiteStones.Boulders,
           Relief = static (u, v) => ProvingGround.Coast(v) + ProvingSites.Noise(u, v),
           Outline = ProvingSites.Star()
         }
@@ -142,7 +137,7 @@ internal static class ProvingSites {
         new Formula {
           Name = "near-guard",
           Shows = "some 16 000 to 18 000 stones on a gentle slope, under the guard",
-          Stones = SiteStones.Crates,
+          CustomStone = FixtureStones.Crate,
           Relief = static (_, v) => ProvingGround.SeaFloor + (0.1 * (v + 60)),
           Outline = [(-120, -60), (120, -60), (120, 40), (-120, 40)]
         }
@@ -151,7 +146,7 @@ internal static class ProvingSites {
         new Formula {
           Name = "long-diagonal",
           Shows = "a jetty 2 km long and 10 m wide drawn on the diagonal, a vast bounding box",
-          Stones = SiteStones.Crates,
+          CustomStone = FixtureStones.Crate,
           Posts = 420,
           Relief = static (_, _) => ProvingGround.SeaFloor,
           Outline = ProvingSites.Diagonal()
@@ -354,7 +349,10 @@ internal static class ProvingSites {
 
     internal required string Shows { get; init; }
 
-    internal required SiteStones Stones { get; init; }
+    /// <summary>
+    /// The prefab the site lays through the Custom style, or null for the default style.
+    /// </summary>
+    internal string? CustomStone { get; init; }
 
     /// <summary>
     /// The ground's height at a point of the local frame, in metres.
@@ -411,7 +409,7 @@ internal static class ProvingSites {
         Shows = site.Shows,
         FirstPost = first,
         Posts = posts,
-        Stones = site.Stones,
+        CustomStone = site.CustomStone,
         Verdict = site.Verdict,
         Height = post => ProvingGround.Encode(
           site.Relief(ProvingGround.World(post.x) - origin, ProvingGround.World(post.y))
@@ -433,7 +431,6 @@ internal static class ProvingSites {
         Shows = site.Shows,
         FirstPost = first,
         Posts = site.Size,
-        Stones = SiteStones.Boulders,
         Height = post => {
           var local = post - first;
 

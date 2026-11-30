@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using BreakwaterTool.Breakwaters;
+using BreakwaterTool.Styles;
 using Unity.Entities;
 using Unity.Mathematics;
 
@@ -17,28 +18,44 @@ namespace BreakwaterTool;
 /// </summary>
 public static class BreakwaterApi {
   /// <summary>
+  /// The styles, the default one first, each with the controls it declares. A style's id and its
+  /// controls' ids never change; what a control does underneath may, from one release to the next.
+  /// </summary>
+  public static IReadOnlyList<BreakwaterStyle> Styles { get; } = [
+    .. BreakwaterStyles.All.Select(static style => new BreakwaterStyle(
+        style.Id,
+        [
+          .. style.Controls.Select(static control => new BreakwaterControl(
+              control.Id,
+              control.Min,
+              control.Max,
+              control.Default,
+              [.. control.Options.Select(static option => option.Value)]
+            )
+          )
+        ]
+      )
+    )
+  ];
+
+  /// <summary>
   /// Lays a breakwater over a polygon on the terrain.
   /// </summary>
   /// <param name="polygon">The outline, in game metres seen from above (x, z), not closed.</param>
-  /// <param name="stonePrefabs">
-  /// The prefabs to lay: static objects with a mesh, or random prefabs whose variants are laid.
-  /// </param>
-  /// <param name="parameters">The layout, or null for the defaults.</param>
+  /// <param name="look">Its look, or null for the default style as it comes.</param>
   /// <param name="toeEdges">
   /// Per edge of the polygon, from its point i to i + 1, whether it is toe, where the rows start;
   /// null leaves the choice to the layout, which takes the low edges.
   /// </param>
   public static BreakwaterOutcome Create(
     IReadOnlyList<float2> polygon,
-    IReadOnlyList<Entity> stonePrefabs,
-    BreakwaterParameters? parameters = null,
+    BreakwaterLook? look = null,
     IReadOnlyList<bool>? toeEdges = null
   ) {
     var why = BreakwaterApi.System.Create(
       new BreakwaterState(
         [.. polygon],
-        [.. stonePrefabs],
-        parameters ?? BreakwaterParameters.Default,
+        look ?? BreakwaterStyles.Default.Defaults,
         StoneProtectionKind.Anarchy,
         toeEdges?.ToArray()
       ),
@@ -52,6 +69,10 @@ public static class BreakwaterApi {
   /// Lays a breakwater again with what is given, keeping what is null. A call that lays nothing
   /// changes nothing.
   /// </summary>
+  /// <param name="look">
+  /// Its new look, whole: a look of another style changes its style, and a control left out takes
+  /// its default. <see cref="BreakwaterLook.With"/> changes one control of the look read.
+  /// </param>
   /// <param name="toeEdges">
   /// Per edge of the polygon, whether it is toe; an empty list hands the choice back to the
   /// layout, as does a list that no longer matches the polygon.
@@ -60,14 +81,21 @@ public static class BreakwaterApi {
   public static string? Edit(
     Entity breakwater,
     IReadOnlyList<float2>? polygon = null,
-    IReadOnlyList<Entity>? stonePrefabs = null,
-    BreakwaterParameters? parameters = null,
+    BreakwaterLook? look = null,
     IReadOnlyList<bool>? toeEdges = null
   ) =>
-    BreakwaterApi.System.Edit(
-      breakwater,
-      new BreakwaterChange(polygon, stonePrefabs, parameters, toeEdges)
-    );
+    BreakwaterApi.System.Edit(breakwater, new BreakwaterChange(polygon, look, toeEdges));
+
+  /// <summary>
+  /// Switches a breakwater to the Custom style without laying it: its look becomes the stones and
+  /// the parameters its style resolves to in this version of the mod, and every stone stays where
+  /// it is. No later tuning of the style it leaves reaches it.
+  /// A breakwater whose style this version does not know is laid again, by Custom's defaults, with
+  /// the prefabs of the stones it has.
+  /// </summary>
+  /// <returns>Why nothing changed, or null.</returns>
+  public static string? SwitchToCustom(Entity breakwater) =>
+    BreakwaterApi.System.SwitchToCustom(breakwater);
 
   /// <summary>
   /// Lays a breakwater again as it is, on the terrain as it now is.
@@ -92,27 +120,6 @@ public static class BreakwaterApi {
     BreakwaterApi.System.ClearVegetation(breakwater).Length;
 
   /// <summary>
-  /// The names of the built-in styles, for <see cref="Style"/>.
-  /// </summary>
-  public static IReadOnlyList<string> Styles => BreakwaterStyles.Names;
-
-  /// <summary>
-  /// A built-in style: a layout and the stones it is tuned for, to pass to <see cref="Create"/> or
-  /// <see cref="Edit"/>. A breakwater keeps the layout and the stones, never the style.
-  /// </summary>
-  /// <returns>
-  /// The style, its stones those the game holds, or null when no style has that name.
-  /// </returns>
-  public static BreakwaterStyle? Style(string name) =>
-    BreakwaterStyles.Find(name) is {} style
-      ? new BreakwaterStyle(
-        style.Name,
-        style.Parameters,
-        BreakwaterApi.System.Resolve(style.Stones)
-      )
-      : null;
-
-  /// <summary>
   /// Deletes a breakwater and its stones.
   /// </summary>
   /// <returns>Why nothing is deleted, or null.</returns>
@@ -128,8 +135,7 @@ public static class BreakwaterApi {
 
     return new BreakwaterInfo(
       state.Polygon,
-      state.Choice,
-      state.Parameters,
+      state.Look,
       [.. BreakwaterApi.System.Stones(breakwater)],
       state.Toe
     );
@@ -152,7 +158,11 @@ public static class BreakwaterApi {
 public sealed record BreakwaterOutcome(Entity Breakwater, string? WhyNothing);
 
 /// <param name="Polygon">The outline, in game metres seen from above (x, z).</param>
-/// <param name="StonePrefabs">The prefabs it lays, as chosen.</param>
+/// <param name="Look">
+/// Its look, a value for each control its style declares. A style this version of the mod does not
+/// know, as a save from another version can hold, comes as saved, and such a breakwater refuses
+/// every lay until it is given a style this version lists.
+/// </param>
 /// <param name="Stones">Its stones, those another tool copied with their link included.</param>
 /// <param name="ToeEdges">
 /// Per edge of the polygon, whether it is toe, where they were given; null where the layout chooses
@@ -160,16 +170,27 @@ public sealed record BreakwaterOutcome(Entity Breakwater, string? WhyNothing);
 /// </param>
 public sealed record BreakwaterInfo(
   float2[] Polygon,
-  Entity[] StonePrefabs,
-  BreakwaterParameters Parameters,
+  BreakwaterLook Look,
   Entity[] Stones,
   bool[]? ToeEdges
 );
 
-/// <param name="Name">The style's name, as <see cref="BreakwaterApi.Styles"/> lists it.</param>
-/// <param name="StonePrefabs">The prefabs the style lays, those the game holds.</param>
-public sealed record BreakwaterStyle(
-  string Name,
-  BreakwaterParameters Parameters,
-  Entity[] StonePrefabs
+/// <param name="Id">The style's id, which a look names it by.</param>
+/// <param name="Controls">The controls it declares, in the order the tool shows them.</param>
+public sealed record BreakwaterStyle(string Id, IReadOnlyList<BreakwaterControl> Controls);
+
+/// <summary>
+/// A control a style declares, as a number within a range.
+/// </summary>
+/// <param name="Id">The control's id within its style.</param>
+/// <param name="Values">
+/// The values a choice takes, a flag's being 0 and 1; empty for a control that takes any value of
+/// its range.
+/// </param>
+public sealed record BreakwaterControl(
+  string Id,
+  float Min,
+  float Max,
+  float Default,
+  IReadOnlyList<float> Values
 );

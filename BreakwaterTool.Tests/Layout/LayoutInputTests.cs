@@ -81,7 +81,7 @@ public sealed class LayoutInputTests {
   public void Lay_HostileOutline_ReachesItsVerdict(string what) {
     var (outline, verdict) = LayoutInputTests.Outlines[what];
 
-    var result = BreakwaterLayout.Lay(
+    var result = CustomLayout.Lay(
       outline,
       FixtureStones.Crates,
       BreakwaterParameters.Default,
@@ -102,7 +102,7 @@ public sealed class LayoutInputTests {
 
   [Fact]
   public void Lay_NoSizeTolerance_LaysTheMedianStone() {
-    var result = BreakwaterLayout.Lay(
+    var result = CustomLayout.Lay(
       LayoutInputTests.Square,
       FixtureStones.Boulders,
       BreakwaterParameters.Default with {
@@ -127,7 +127,7 @@ public sealed class LayoutInputTests {
       ]
     );
 
-    var result = BreakwaterLayout.Lay(
+    var result = CustomLayout.Lay(
       LayoutInputTests.Square,
       [pyramid],
       BreakwaterParameters.Default with {
@@ -142,7 +142,7 @@ public sealed class LayoutInputTests {
   [Fact]
   public void Lay_WideBowTie_NamesNoCount() {
     // Laying stops at the guard, so the stones laid are no count of what the outline holds.
-    var result = BreakwaterLayout.Lay(
+    var result = CustomLayout.Lay(
       LayoutInputTests.Outlines["a wide bow-tie of little area"].Outline,
       FixtureStones.Crates,
       BreakwaterParameters.Default,
@@ -155,7 +155,7 @@ public sealed class LayoutInputTests {
   [Fact]
   public void Lay_OutlineSmallerThanAStone_LaysOne() {
     // Steep enough that its toe is one edge: on level ground, every edge is.
-    var result = BreakwaterLayout.Lay(
+    var result = CustomLayout.Lay(
       [new float2(0f, 0f), new float2(3f, 0f), new float2(3f, 2.2f), new float2(0f, 2.2f)],
       FixtureStones.Boulders,
       BreakwaterParameters.Default,
@@ -170,7 +170,7 @@ public sealed class LayoutInputTests {
     const float length = 19.5f;
 
     // Leaning, so that it runs between the grid's nodes and across them.
-    var result = BreakwaterLayout.Lay(
+    var result = CustomLayout.Lay(
       [new float2(0f, 0f), new float2(0.3f, 0f), new float2(2.3f, length), new float2(2f, length)],
       FixtureStones.Crates,
       BreakwaterParameters.Default,
@@ -204,7 +204,7 @@ public sealed class LayoutInputTests {
         .Select(_ => centre + random.NextFloat2(-30f, 30f))
         .ToArray();
 
-      var result = BreakwaterLayout.Lay(
+      var result = CustomLayout.Lay(
         outline,
         FixtureStones.Boulders,
         BreakwaterParameters.Default,

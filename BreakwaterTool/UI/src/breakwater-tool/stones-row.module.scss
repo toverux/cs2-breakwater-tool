@@ -19,6 +19,12 @@
     opacity: 0.35;
   }
 
+  &-warning {
+    @include common.stable-class;
+
+    color: vanilla.$warning-color;
+  }
+
   &-hint {
     @include common.stable-class;
 

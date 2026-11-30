@@ -1,0 +1,39 @@
+@use "../common";
+@use "../vanilla-vars" as vanilla;
+
+// The toggle's width, and each item's: the menu takes its width from what it holds, so an item with
+// none of its own lets its description run to the window's edges.
+$width: 190rem;
+
+.styleRow {
+  &-toggle {
+    @include common.stable-class;
+
+    width: $width;
+  }
+
+  &-item {
+    @include common.stable-class;
+
+    width: $width;
+  }
+
+  // The name over its line of description, which wraps in the item's width.
+  &-text {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+  }
+
+  &-name {
+    @include common.stable-class;
+  }
+
+  &-description {
+    @include common.stable-class;
+
+    font-size: vanilla.$font-size-xs;
+    white-space: normal;
+    opacity: 0.7;
+  }
+}

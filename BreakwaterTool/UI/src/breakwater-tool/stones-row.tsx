@@ -4,7 +4,7 @@ import { useTranslate } from '../utils';
 import * as bindings from '../utils/bindings';
 import { AutoNavigationScope } from '../vanilla-modules/game-ui/common/focus/auto-navigation-scope';
 import { TooltipLayout } from '../vanilla-modules/game-ui/common/tooltip/description-tooltip/description-tooltip';
-import { ToolButton } from '../vanilla-modules/game-ui/game/components/tool-options/tool-button/tool-button';
+import { OptionButton } from './option-button';
 import { Row } from './row';
 import * as styles from './stones-row.module.scss';
 
@@ -48,7 +48,7 @@ export function StonesRow({ stones }: Readonly<StonesRowProps>): ReactElement {
           ))}
 
           {category && (
-            <ToolButton
+            <OptionButton
               className={styles.stonesRowAdd}
               focusKey='stone-add'
               src={addSrc}
@@ -110,22 +110,24 @@ function StoneTile({ stone, hasFailed }: Readonly<StoneTileProps>): ReactElement
   const status = describe(stone);
 
   return (
-    <ToolButton
+    <OptionButton
       className={stone.laid == 0 ? styles.stonesRowLeftOut : styles.stonesRowLaid}
       focusKey={`stone-${stone.prefab.index}`}
       src={hasFailed || !stone.thumbnail ? stone.fallback : stone.thumbnail}
       tooltip={
         <TooltipLayout
           title={translate(`Assets.NAME[${stone.name}]`, stone.name)}
-          description={[
-            status &&
-              translate(`BreakwaterTool.Tool.${status}`)
-                ?.replace('{LAID}', `${stone.laid}`)
-                .replace('{STONES}', `${stone.stones}`),
-            translate('BreakwaterTool.Tool.STONE_REMOVE')
-          ]
-            .filter(Boolean)
-            .join('\n\n')}
+          description={translate('BreakwaterTool.Tool.STONE_REMOVE')}
+          // In the game's warning colour, which the plain text of a tooltip is too easy to miss in.
+          content={
+            status && (
+              <div className={styles.stonesRowWarning}>
+                {translate(`BreakwaterTool.Tool.${status}`)
+                  ?.replace('{LAID}', `${stone.laid}`)
+                  .replace('{STONES}', `${stone.stones}`)}
+              </div>
+            )
+          }
         />
       }
       onSelect={onSelect}

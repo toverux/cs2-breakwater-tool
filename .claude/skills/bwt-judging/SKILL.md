@@ -5,7 +5,7 @@ description: Judge a breakwater look by two agent judges, a player and an engine
 
 # Judging a look
 
-A **look** is what a breakwater is laid with: its stones and its layout parameters.
+A **look** is what a breakwater is laid with: a style and its control values, and in the Custom style its stones too.
 A curated style ships when its look passes **the gate** below, then the user's own look in the game.
 The judges are agents that open the pictures and nothing else; a **round** shoots every look it holds on the seven judged sites, from the same cameras, on two seeds, and has each judge score each look per site out of 10.
 
@@ -21,29 +21,30 @@ The judges are agents that open the pictures and nothing else; a **round** shoot
 
 ## The baseline
 
-Today's Coursed look, by value: every layout parameter as it was before the curated styles, on the vanilla boulders.
+The look as it was before the curated styles, by value: the Custom style on the vanilla boulders, each of its controls, the layout's parameters, at its value of then.
 A round lists it as its first look, as it stands below; `score` reads a first look named `baseline` as the baseline, and a round whose first look has another name as all candidates.
 
 ```json
 {
   "name": "baseline",
+  "style": "Custom",
   "stones": "BoulderRandom01",
-  "parameters": "Density=1.9047620296478271;Embed=0.5;Irregularity=0.03;RowRatio=0.933333337;LevelTops=0.5;IsLongAxisAcross=0;FollowSlope=1;TurnJitter=6;SizeTolerance=0.15;Mixing=0.3;Layers=1;UnderLayerDepth=0.4;Tumble=0;ToeShare=0.4;LevelHeight=2;ToeCarry=0;HasFlushEnds=0"
+  "controls": "Density=1.9047620296478271;Embed=0.5;Irregularity=0.03;RowRatio=0.933333337;LevelTops=0.5;IsLongAxisAcross=0;FollowSlope=1;TurnJitter=6;SizeTolerance=0.15;Mixing=0.3;Layers=1;UnderLayerDepth=0.4;Tumble=0;ToeShare=0.4;LevelHeight=2;ToeCarry=0;HasFlushEnds=0"
 }
 ```
 
-A layout parameter added later joins this text at the value that lays the baseline as before: the round fails a look named `baseline` that leaves a parameter out, the seed excepted.
+A layout parameter added later joins this text at the value that lays the baseline as before: the round fails a look named `baseline` that leaves a control of its style out.
 
 ## A candidate
 
 - Ask the user's taste before building on the judges' fault list: a fault the judges name can be the look the user wants.
-- Try a geometry candidate off-engine first: a throwaway probe test lays the judged sites as a round lays them, with the round's stones and the default parameters rather than each proving site's own, writes their pictures and checks the invariants. Only a candidate that changes the picture goes to a round.
+- Try a geometry candidate off-engine first: a throwaway probe test lays the judged sites as a round lays them, by the round's look rather than each proving site's own, writes their pictures and checks the invariants. Only a candidate that changes the picture goes to a round.
 - A candidate changes one setting against the reference, so that a gain names its cause.
 
 ## A round
 
 1. Make the round's folder, `$CSII_USERDATAPATH/ModsData/BreakwaterTool/Judging/<round>/`, and write its `round.json`: `{"seeds": [...], "looks": [...]}`, the baseline first, then the candidates, three looks in all at most.
-   A look's `stones` are prefab names, comma-separated, and its `parameters` the layout's in `ParameterTable`'s text, read over the defaults, `""` for the defaults themselves; the seed of each take overrides the look's.
+   A look names its `style` by id and gives its `controls` as `Control=value` pairs separated by semicolons, read over the style's defaults, `""` for the defaults themselves; a Custom look also lists its `stones`, prefab names separated by commas. The round fails a look whose `controls` hold a pair its style does not take as written: a name that is no control of the style, or a value outside its control's range. The seed of each take overrides the look's.
    Each round takes two seeds past the highest that any round under `Judging/` used.
 2. Deploy a Debug build of the code the looks need: `stop` the game, then `mise build`.
 3. Shoot: the `cs2-dev` `test` tool with `mod` `BreakwaterTool` and `category` `2097152`, the judging round's own (`ScenarioRegistry.JudgingCategory`).

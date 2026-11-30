@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
 using BreakwaterTool.Layout;
 using BreakwaterTool.Scenarios.Ground;
+using BreakwaterTool.Styles;
 using BreakwaterTool.Tests.Layout;
 using Game.Simulation;
 using Unity.Collections;
@@ -35,19 +38,35 @@ internal static class GroundFixture {
   }
 
   /// <summary>
-  /// The site's layout with its fixture stones, laid once and shared by the tests that read it.
+  /// The site's layout by its own look, laid once and shared by the tests that read it.
   /// </summary>
   internal static LayoutResult Layout(ProvingSite site) =>
     GroundFixture.Layouts.GetOrAdd(site.Name, _ => GroundFixture.Lay(site));
 
   /// <summary>
-  /// The site's layout with its fixture stones, laid anew.
+  /// The site's layout by its own look, laid anew.
   /// </summary>
   internal static LayoutResult Lay(ProvingSite site) =>
-    BreakwaterLayout.Lay(
-      site.Outline,
-      FixtureStones.For(site.Stones),
-      site.Parameters,
-      GroundFixture.Host
+    GroundFixture.Lay(site, site.Look(FixtureStones.Catalog));
+
+  /// <summary>
+  /// The site's layout by the look of a style under test, its stones the fixture's.
+  /// </summary>
+  internal static LayoutResult Lay(ProvingSite site, BreakwaterLook look) =>
+    BreakwaterStyles.Lay(site.Outline, look, FixtureStones.Catalog, GroundFixture.Host);
+
+  /// <summary>
+  /// What a look resolves to on the fixture, as the checks of a layout take it: the shapes it lays,
+  /// in the order the layout indexes them, and the layout's parameters.
+  /// </summary>
+  internal static (IReadOnlyList<StoneShape> Shapes, BreakwaterParameters Parameters) Resolve(
+    BreakwaterLook look
+  ) {
+    var style = BreakwaterStyles.Find(look.Style)!;
+
+    return (
+      [.. style.StonesOf(look, FixtureStones.Catalog).Select(FixtureStones.Catalog.Shape)],
+      style.Parameters(look)
     );
+  }
 }

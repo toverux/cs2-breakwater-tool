@@ -1,27 +1,53 @@
 static class BreakwaterTool.BreakwaterApi
   static BreakwaterTool.BreakwaterInfo? Read(Unity.Entities.Entity breakwater)
-  static BreakwaterTool.BreakwaterOutcome Create(System.Collections.Generic.IReadOnlyList<Unity.Mathematics.float2> polygon, System.Collections.Generic.IReadOnlyList<Unity.Entities.Entity> stonePrefabs, BreakwaterTool.BreakwaterParameters? parameters = null, System.Collections.Generic.IReadOnlyList<System.Boolean>? toeEdges = null)
-  static BreakwaterTool.BreakwaterStyle? Style(System.String name)
+  static BreakwaterTool.BreakwaterOutcome Create(System.Collections.Generic.IReadOnlyList<Unity.Mathematics.float2> polygon, BreakwaterTool.BreakwaterLook? look = null, System.Collections.Generic.IReadOnlyList<System.Boolean>? toeEdges = null)
   static System.Boolean IsOutdated(Unity.Entities.Entity breakwater)
-  static System.Collections.Generic.IReadOnlyList<System.String> Styles { get; }
+  static System.Collections.Generic.IReadOnlyList<BreakwaterTool.BreakwaterStyle> Styles { get; }
   static System.Int32 ClearVegetation(Unity.Entities.Entity breakwater)
   static System.String? Delete(Unity.Entities.Entity breakwater)
-  static System.String? Edit(Unity.Entities.Entity breakwater, System.Collections.Generic.IReadOnlyList<Unity.Mathematics.float2>? polygon = null, System.Collections.Generic.IReadOnlyList<Unity.Entities.Entity>? stonePrefabs = null, BreakwaterTool.BreakwaterParameters? parameters = null, System.Collections.Generic.IReadOnlyList<System.Boolean>? toeEdges = null)
+  static System.String? Edit(Unity.Entities.Entity breakwater, System.Collections.Generic.IReadOnlyList<Unity.Mathematics.float2>? polygon = null, BreakwaterTool.BreakwaterLook? look = null, System.Collections.Generic.IReadOnlyList<System.Boolean>? toeEdges = null)
   static System.String? FitToTerrain(Unity.Entities.Entity breakwater)
+  static System.String? SwitchToCustom(Unity.Entities.Entity breakwater)
   static Unity.Entities.Entity[] List()
+record BreakwaterTool.BreakwaterControl
+  BreakwaterTool.BreakwaterControl <Clone>$()
+  System.Boolean Equals(BreakwaterTool.BreakwaterControl? other)
+  System.Boolean Equals(System.Object? obj)
+  System.Collections.Generic.IReadOnlyList<System.Single> Values { get; init; }
+  System.Int32 GetHashCode()
+  System.Single Default { get; init; }
+  System.Single Max { get; init; }
+  System.Single Min { get; init; }
+  System.String Id { get; init; }
+  System.String ToString()
+  System.Void Deconstruct(System.String& Id, System.Single& Min, System.Single& Max, System.Single& Default, System.Collections.Generic.IReadOnlyList<System.Single>& Values)
+  new(System.String Id, System.Single Min, System.Single Max, System.Single Default, System.Collections.Generic.IReadOnlyList<System.Single> Values)
 record BreakwaterTool.BreakwaterInfo
   BreakwaterTool.BreakwaterInfo <Clone>$()
-  BreakwaterTool.BreakwaterParameters Parameters { get; init; }
+  BreakwaterTool.BreakwaterLook Look { get; init; }
   System.Boolean Equals(BreakwaterTool.BreakwaterInfo? other)
   System.Boolean Equals(System.Object? obj)
   System.Boolean[]? ToeEdges { get; init; }
   System.Int32 GetHashCode()
   System.String ToString()
-  System.Void Deconstruct(Unity.Mathematics.float2[]& Polygon, Unity.Entities.Entity[]& StonePrefabs, BreakwaterTool.BreakwaterParameters& Parameters, Unity.Entities.Entity[]& Stones, System.Boolean[]?& ToeEdges)
-  Unity.Entities.Entity[] StonePrefabs { get; init; }
+  System.Void Deconstruct(Unity.Mathematics.float2[]& Polygon, BreakwaterTool.BreakwaterLook& Look, Unity.Entities.Entity[]& Stones, System.Boolean[]?& ToeEdges)
   Unity.Entities.Entity[] Stones { get; init; }
   Unity.Mathematics.float2[] Polygon { get; init; }
-  new(Unity.Mathematics.float2[] Polygon, Unity.Entities.Entity[] StonePrefabs, BreakwaterTool.BreakwaterParameters Parameters, Unity.Entities.Entity[] Stones, System.Boolean[]? ToeEdges)
+  new(Unity.Mathematics.float2[] Polygon, BreakwaterTool.BreakwaterLook Look, Unity.Entities.Entity[] Stones, System.Boolean[]? ToeEdges)
+record BreakwaterTool.BreakwaterLook
+  BreakwaterTool.BreakwaterLook <Clone>$()
+  BreakwaterTool.BreakwaterLook With(System.String control, System.Single value)
+  BreakwaterTool.BreakwaterParameters? Parameters { get; }
+  System.Boolean Equals(BreakwaterTool.BreakwaterLook? other)
+  System.Boolean Equals(System.Object? obj)
+  System.Collections.Generic.IReadOnlyDictionary<System.String, System.Single> Controls { get; init; }
+  System.Collections.Generic.IReadOnlyList<Unity.Entities.Entity> StonePrefabs { get; init; }
+  System.Int32 GetHashCode()
+  System.String Style { get; init; }
+  System.String ToString()
+  System.UInt32 Seed { get; init; }
+  new()
+  static BreakwaterTool.BreakwaterLook Custom(System.Collections.Generic.IReadOnlyList<Unity.Entities.Entity> stonePrefabs, BreakwaterTool.BreakwaterParameters? parameters = null)
 record BreakwaterTool.BreakwaterOutcome
   BreakwaterTool.BreakwaterOutcome <Clone>$()
   System.Boolean Equals(BreakwaterTool.BreakwaterOutcome? other)
@@ -55,21 +81,19 @@ record BreakwaterTool.BreakwaterParameters
   System.Single TurnJitter { get; init; }
   System.Single UnderLayerDepth { get; init; }
   System.String ToString()
-  System.String? Validate()
   System.UInt32 Seed { get; init; }
   new()
   static BreakwaterTool.BreakwaterParameters Default
 record BreakwaterTool.BreakwaterStyle
-  BreakwaterTool.BreakwaterParameters Parameters { get; init; }
   BreakwaterTool.BreakwaterStyle <Clone>$()
   System.Boolean Equals(BreakwaterTool.BreakwaterStyle? other)
   System.Boolean Equals(System.Object? obj)
+  System.Collections.Generic.IReadOnlyList<BreakwaterTool.BreakwaterControl> Controls { get; init; }
   System.Int32 GetHashCode()
-  System.String Name { get; init; }
+  System.String Id { get; init; }
   System.String ToString()
-  System.Void Deconstruct(System.String& Name, BreakwaterTool.BreakwaterParameters& Parameters, Unity.Entities.Entity[]& StonePrefabs)
-  Unity.Entities.Entity[] StonePrefabs { get; init; }
-  new(System.String Name, BreakwaterTool.BreakwaterParameters Parameters, Unity.Entities.Entity[] StonePrefabs)
+  System.Void Deconstruct(System.String& Id, System.Collections.Generic.IReadOnlyList<BreakwaterTool.BreakwaterControl>& Controls)
+  new(System.String Id, System.Collections.Generic.IReadOnlyList<BreakwaterTool.BreakwaterControl> Controls)
 class BreakwaterTool.Mod
   System.Void OnDispose()
   System.Void OnLoad(Game.UpdateSystem updateSystem)

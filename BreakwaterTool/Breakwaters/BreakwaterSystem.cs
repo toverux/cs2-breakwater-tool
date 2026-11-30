@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using BreakwaterTool.Layout;
 using BreakwaterTool.Protection;
+using BreakwaterTool.Styles;
 using Colossal.Entities;
 using Colossal.Serialization.Entities;
 using Game;
@@ -18,9 +19,9 @@ using Unity.Mathematics;
 namespace BreakwaterTool.Breakwaters {
   /// <summary>
   /// The breakwater operations, the one surface the tool, its UI and the public entry points
-  /// share: create, edit, fit to terrain, revert, delete, read and list.
-  /// An operation decides at once: it checks its inputs, lays the stones out, applies the guard,
-  /// and writes the record.
+  /// share: create, edit, fit to terrain, switch to Custom, revert, delete, read, and list.
+  /// An operation that lays decides at once: it fits the look to its style, lays the stones out,
+  /// applies the guard, and writes the record.
   /// The stones change at this system's next update, in
   /// <see cref="SystemUpdatePhase.Modification1"/>, where the game itself creates objects:
   /// anywhere after the systems that index new objects, a new stone crashes the game.
@@ -55,18 +56,18 @@ namespace BreakwaterTool.Breakwaters {
     private EntityQuery plantsQuery;
 
     /// <summary>
-    /// The diagnostics of the layout the last operation ran, laid or not, or null when it refused
-    /// before laying out.
+    /// The diagnostics of the layout the last operation ran, laid or not, or of a style it did not
+    /// know; null when it refused before laying out for another reason.
     /// </summary>
     internal LayoutResult? LastLayout { get; private set; }
 
     /// <summary>
-    /// The chosen stones the last layout left out because the protection cannot cover them.
+    /// The stones the last layout left out because the protection cannot cover them.
     /// </summary>
     internal IReadOnlyList<Entity> LastUnprotectable { get; private set; } = [];
 
     /// <summary>
-    /// Why the last operation refused before laying out, where the reason is the stones chosen.
+    /// Why the last operation refused before laying out, where the reason is the look's stones.
     /// </summary>
     internal StoneRefusal LastRefusal { get; private set; }
 
@@ -102,6 +103,7 @@ namespace BreakwaterTool.Breakwaters {
       record = this.EntityManager.CreateEntity(
         ComponentType.ReadWrite<BreakwaterRecord>(),
         ComponentType.ReadWrite<BreakwaterVertex>(),
+        ComponentType.ReadWrite<BreakwaterControlValue>(),
         ComponentType.ReadWrite<BreakwaterStonePrefab>()
       );
 
@@ -124,8 +126,7 @@ namespace BreakwaterTool.Breakwaters {
 
       var state = current with {
         Polygon = change.Polygon?.ToArray() ?? current.Polygon,
-        Choice = change.Choice?.ToArray() ?? current.Choice,
-        Parameters = change.Parameters ?? current.Parameters,
+        Look = change.Look ?? current.Look,
         Toe = change.Toe is null ? current.Toe : [.. change.Toe]
       };
 
@@ -137,6 +138,49 @@ namespace BreakwaterTool.Breakwaters {
       this.Queue(record, stones, current);
 
       return null;
+    }
+
+    /// <summary>
+    /// Switches a breakwater to the Custom style, on the stones and the parameters its style
+    /// resolves to in this build: it lays nothing, so every stone stays where it is, and no later
+    /// tuning of the style it leaves reaches it.
+    /// A breakwater whose style this build does not know has nothing to resolve: it is laid again
+    /// by Custom's defaults, with the prefabs of the stones it has.
+    /// </summary>
+    /// <returns>Why nothing changed, or null.</returns>
+    internal string? SwitchToCustom(Entity record) {
+      if (this.Read(record) is not {} state) {
+        return "it is not a breakwater";
+      }
+
+      if (state.Look.Style is CustomStyle.Id) {
+        return null;
+      }
+
+      if (BreakwaterStyles.ToCustom(state.Look, this.catalog) is {} custom) {
+        this.Write(
+          record,
+          state with {
+            Look = custom
+          }
+        );
+
+        return null;
+      }
+
+      var laid = this.Stones(record)
+        .Select(stone => this.EntityManager.GetComponentData<PrefabRef>(stone).m_Prefab)
+        .Distinct()
+        .ToArray();
+
+      return this.Edit(
+        record,
+        new BreakwaterChange(
+          Look: BreakwaterLook.Custom(laid) with {
+            Seed = state.Look.Seed
+          }
+        )
+      );
     }
 
     /// <summary>
@@ -316,12 +360,26 @@ namespace BreakwaterTool.Breakwaters {
     internal Entity[] Resolve(IEnumerable<string> ids) => this.catalog.Resolve(ids);
 
     /// <summary>
+    /// The prefabs the default style lays, those the game holds.
+    /// </summary>
+    internal IReadOnlyList<Entity> DefaultStones =>
+      BreakwaterStyles.Default.PrefabsOf(BreakwaterStyles.Default.Defaults, this.catalog);
+
+    /// <summary>
     /// A prefab's id, which <see cref="Resolve"/> finds it by.
     /// </summary>
     internal string IdOf(Entity prefab) => this.catalog.Id(prefab);
 
     /// <summary>
-    /// What a breakwater's record holds, or null when the entity is not a breakwater.
+    /// Custom's look of the stones and the parameters a look resolves to in this build, or null
+    /// where its style is unknown.
+    /// </summary>
+    internal BreakwaterLook? ToCustom(BreakwaterLook look) =>
+      BreakwaterStyles.ToCustom(look, this.catalog);
+
+    /// <summary>
+    /// What a breakwater's record holds, its look as its style reads it, or null when the entity is
+    /// not a breakwater. A look of a style this build does not know comes as saved.
     /// </summary>
     internal BreakwaterState? Read(Entity record) {
       if (!this.IsBreakwater(record)) {
@@ -329,6 +387,12 @@ namespace BreakwaterTool.Breakwaters {
       }
 
       var data = this.EntityManager.GetComponentData<BreakwaterRecord>(record);
+      var controls = new Dictionary<string, float>();
+
+      // One at a time, which a control saved twice cannot fail.
+      foreach (var saved in this.EntityManager.GetBuffer<BreakwaterControlValue>(record, true)) {
+        controls[saved.control.ToString()] = saved.value;
+      }
 
       return new BreakwaterState(
         [
@@ -336,12 +400,18 @@ namespace BreakwaterTool.Breakwaters {
             .AsNativeArray()
             .Select(static vertex => vertex.position)
         ],
-        [
-          .. this.EntityManager.GetBuffer<BreakwaterStonePrefab>(record, true)
-            .AsNativeArray()
-            .Select(static stone => stone.prefab)
-        ],
-        data.Parameters,
+        BreakwaterStyles.Fit(
+          new BreakwaterLook {
+            Style = data.style.ToString(),
+            Controls = controls,
+            Seed = data.seed,
+            StonePrefabs = [
+              .. this.EntityManager.GetBuffer<BreakwaterStonePrefab>(record, true)
+                .AsNativeArray()
+                .Select(static stone => stone.prefab)
+            ]
+          }
+        ),
         data.protection,
         data.isToeByHand
           ? [
@@ -490,15 +560,21 @@ namespace BreakwaterTool.Breakwaters {
         return "no city or map is loaded";
       }
 
-      if (state.Parameters.Validate() is {} invalid) {
-        return invalid;
+      if (BreakwaterStyles.Find(state.Look.Style) is not {} style) {
+        this.LastLayout = BreakwaterStyles.Unknown;
+
+        return this.LastLayout.WhyNothing;
       }
 
       if (this.protection.Unavailable is {} unavailable) {
         return unavailable;
       }
 
-      var chosen = this.catalog.Expand(state.Choice);
+      state = state with {
+        Look = style.Fit(state.Look)
+      };
+
+      var chosen = style.StonesOf(state.Look, this.catalog);
 
       var cares = chosen.ToDictionary(
         static prefab => prefab,
@@ -517,13 +593,14 @@ namespace BreakwaterTool.Breakwaters {
       }
 
       if (laid.Count == 0) {
-        this.LastRefusal = chosen.Count == 0
-          ? StoneRefusal.NoStoneChosen
-          : StoneRefusal.Unprotectable;
+        (this.LastRefusal, var why) = (chosen.Count, style.Stones) switch {
+          (> 0, _) => (StoneRefusal.Unprotectable,
+            "none of its stones can be protected by Anarchy"),
+          (_, null) => (StoneRefusal.NoStoneChosen, "no stone is chosen"),
+          _ => (StoneRefusal.NoStyleStone, "the game holds none of its style's stones")
+        };
 
-        return chosen.Count == 0
-          ? "no stone is chosen"
-          : "none of the chosen stones can be protected by Anarchy";
+        return why;
       }
 
       var host = new GameLayoutHost(this.terrainSystem.GetHeightData(waitForPending: true));
@@ -541,7 +618,7 @@ namespace BreakwaterTool.Breakwaters {
       };
 
       var shapes = laid.Select(this.catalog.Shape).ToList();
-      var layout = BreakwaterLayout.Lay(state.Polygon, shapes, state.Parameters, host, state.Toe);
+      var layout = style.Lay(state.Polygon, state.Look, shapes, host, state.Toe);
 
       this.LastLayout = layout;
 
@@ -549,7 +626,7 @@ namespace BreakwaterTool.Breakwaters {
         return nothing;
       }
 
-      var seed = state.Parameters.Seed;
+      var seed = state.Look.Seed;
 
       stones = [
         .. layout.Stones.Select((stone, index) => new StoneState(
@@ -706,11 +783,19 @@ namespace BreakwaterTool.Breakwaters {
         vertices.Add(new BreakwaterVertex(state.Polygon[i], state.Toe?[i] ?? false));
       }
 
+      var values = this.EntityManager.GetBuffer<BreakwaterControlValue>(record);
+
+      values.Clear();
+
+      foreach (var (control, value) in state.Look.Controls) {
+        values.Add(new BreakwaterControlValue(control, value));
+      }
+
       var prefabs = this.EntityManager.GetBuffer<BreakwaterStonePrefab>(record);
 
       prefabs.Clear();
 
-      foreach (var prefab in state.Choice) {
+      foreach (var prefab in state.Look.StonePrefabs) {
         prefabs.Add(new BreakwaterStonePrefab(prefab));
       }
     }
@@ -732,8 +817,7 @@ namespace BreakwaterTool.Breakwaters {
   /// </param>
   internal sealed record BreakwaterChange(
     IReadOnlyList<float2>? Polygon = null,
-    IReadOnlyList<Entity>? Choice = null,
-    BreakwaterParameters? Parameters = null,
+    BreakwaterLook? Look = null,
     IReadOnlyList<bool>? Toe = null
   );
 
@@ -751,18 +835,23 @@ namespace BreakwaterTool.Breakwaters {
   );
 
   /// <summary>
-  /// Why the stones chosen let nothing be laid.
+  /// Why a look's stones let nothing be laid.
   /// </summary>
   internal enum StoneRefusal {
     None,
 
     /// <summary>
-    /// The choice holds no stone.
+    /// The choice of a style that lays its look's stones holds none.
     /// </summary>
     NoStoneChosen,
 
     /// <summary>
-    /// Anarchy can protect none of the chosen stones.
+    /// The game holds none of the stones the style names.
+    /// </summary>
+    NoStyleStone,
+
+    /// <summary>
+    /// Anarchy can protect none of the look's stones.
     /// </summary>
     Unprotectable
   }

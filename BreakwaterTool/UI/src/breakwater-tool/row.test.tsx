@@ -21,9 +21,6 @@ function renderRow(description: string | null): void {
 afterEach(() => {
   cleanup();
   resetBindings();
-
-  // A hover holds a tooltip until the mouse moves.
-  fireEvent.mouseMove(document.body);
 });
 
 describe(`a row of the panel`, () => {
@@ -37,7 +34,6 @@ describe(`a row of the panel`, () => {
     expect(await screen.findByText(DESCRIPTION)).not.toBeNull();
 
     cleanup();
-    fireEvent.mouseMove(document.body);
     renderRow(DESCRIPTION);
 
     fireEvent.mouseOver(screen.getByText(CONTROL));

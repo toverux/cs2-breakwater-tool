@@ -8,6 +8,7 @@ import {
   setBinding,
   setTranslations
 } from '../testing/game-setup';
+import { button } from '../testing/queries';
 import type { Stone } from '../utils/bindings';
 import { stoneOf } from './look-fixture';
 import { StonesRow } from './stones-row';
@@ -27,9 +28,6 @@ const WHOLE = 4;
 afterEach(() => {
   cleanup();
   resetBindings();
-
-  // A notch or a hover holds a tooltip until the mouse moves.
-  fireEvent.mouseMove(document.body);
 });
 
 /**
@@ -42,16 +40,6 @@ function renderRow(stones: readonly Stone[], { shown = OTHER_CATEGORY, hint = ''
   setBinding('toolbar', 'selectedAssetCategory', shown);
 
   render(<StonesRow stones={stones} />);
-}
-
-function button(src: string): HTMLButtonElement {
-  const found = document.querySelector(`button img[src="${src}"]`)?.closest('button');
-
-  if (!found) {
-    throw new Error(`No button shows ${src}.`);
-  }
-
-  return found;
 }
 
 /**
@@ -139,7 +127,7 @@ describe(`the Stones row`, () => {
 
       fireEvent.mouseOver(button(stone.thumbnail));
 
-      // The game's tooltip opens after a delay, each paragraph of its text an element.
+      // The balloon renders after the hover.
       // oxlint-disable-next-line no-await-in-loop -- One tooltip shows at a time.
       await screen.findByText('Click to remove');
 
@@ -147,7 +135,6 @@ describe(`the Stones row`, () => {
 
       cleanup();
       resetBindings();
-      fireEvent.mouseMove(document.body);
     }
 
     expect(tips).toEqual([['7 of 8 laid'], ['Left out'], ['Unprotectable'], []]);

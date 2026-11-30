@@ -1,6 +1,6 @@
 ---
 date: 2026-11-21
-status: accepted
+status: superseded by 0006
 area: breakwater tool
 ---
 

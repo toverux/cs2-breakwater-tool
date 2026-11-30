@@ -1,41 +1,32 @@
-import { Dropdown, DropdownItem, DropdownToggle } from 'cs2/ui';
 import { preloadImages } from 'cs2/utils';
 import type { ReactElement } from 'react';
 import clearVegetationSrc from '../icons/breakwater-clear-vegetation.svg';
 import deleteSrc from '../icons/breakwater-delete.svg';
-import dumpedSrc from '../icons/breakwater-dumped.svg';
 import fitSrc from '../icons/breakwater-fit.svg';
-import laidSrc from '../icons/breakwater-laid.svg';
 import reshuffleSrc from '../icons/breakwater-reshuffle.svg';
 import revertSrc from '../icons/breakwater-revert.svg';
 import { useTranslate } from '../utils';
 import * as bindings from '../utils/bindings';
 import { AutoNavigationScope } from '../vanilla-modules/game-ui/common/focus/auto-navigation-scope';
 import { TooltipLayout } from '../vanilla-modules/game-ui/common/tooltip/description-tooltip/description-tooltip';
-import {
-  editorDropdownTheme,
-  gameDropdownTheme,
-  toolOptionsClasses
-} from '../vanilla-modules/game-ui/game/components/tool-options/mouse-tool-options/mouse-tool-options';
-import { ToolButton } from '../vanilla-modules/game-ui/game/components/tool-options/tool-button/tool-button';
 import { Advanced } from './advanced';
-import { ParameterRow } from './parameter-row';
+import { ChoiceRow } from './choice-row';
+import { ControlRow } from './control-row';
+import { OptionButton } from './option-button';
+import { PlacementRow } from './placement-row';
 import { Described, Row } from './row';
 import { StonesRow } from './stones-row';
+import { StyleRow } from './style-row';
 import * as styles from './tool-options.module.scss';
 
 // Loaded with the game's UI and held for the session, so the panel's icons show at once.
-preloadImages([clearVegetationSrc, deleteSrc, dumpedSrc, fitSrc, laidSrc, reshuffleSrc, revertSrc]);
+preloadImages([clearVegetationSrc, deleteSrc, fitSrc, reshuffleSrc, revertSrc]);
 
 /**
- * The tumble a breakwater takes as its placement turns to Dumped.
- */
-const DUMPED_TUMBLE = 0.35;
-
-/**
- * The tool's sections in the game's tool options panel, in a game and in the editor: what acts on
- * the picked breakwater, then its look, which is also what the next breakwater drawn takes: a
- * style, the stones, the placement, the essentials, the toe, and the rest under Advanced.
+ * The tool's sections in the game's tool options panel, in a game and in the editor: the look of
+ * the picked breakwater, which is also what the next one drawn takes, then what acts on the picked
+ * one. The look is a style, then whatever that style declares: its controls, those it keeps under
+ * Advanced, and its stones where its player chooses them.
  */
 export function ToolOptions(): ReactElement {
   const translate = useTranslate();
@@ -67,11 +58,13 @@ export function ToolOptions(): ReactElement {
         </div>
       )}
 
+      {look && <LookSections look={look} />}
+
       <Row
         title={translate('BreakwaterTool.Tool.BREAKWATER')}
         description={translate('BreakwaterTool.Tool.ROW_DESCRIPTION[Breakwater]')}>
         <AutoNavigationScope>
-          <ToolButton
+          <OptionButton
             className={styles.toolOptionsFit}
             focusKey='fit'
             src={fitSrc}
@@ -85,7 +78,7 @@ export function ToolOptions(): ReactElement {
             onSelect={bindings.fitPicked}
           />
 
-          <ToolButton
+          <OptionButton
             className={styles.toolOptionsReshuffle}
             focusKey='reshuffle'
             src={reshuffleSrc}
@@ -99,7 +92,7 @@ export function ToolOptions(): ReactElement {
             onSelect={bindings.reshuffle}
           />
 
-          <ToolButton
+          <OptionButton
             className={styles.toolOptionsClearVegetation}
             focusKey='clear-vegetation'
             src={clearVegetationSrc}
@@ -113,7 +106,7 @@ export function ToolOptions(): ReactElement {
             onSelect={bindings.clearVegetation}
           />
 
-          <ToolButton
+          <OptionButton
             className={styles.toolOptionsRevert}
             focusKey='revert'
             src={revertSrc}
@@ -127,7 +120,7 @@ export function ToolOptions(): ReactElement {
             onSelect={bindings.revertPicked}
           />
 
-          <ToolButton
+          <OptionButton
             className={styles.toolOptionsDelete}
             focusKey='delete'
             src={deleteSrc}
@@ -142,8 +135,6 @@ export function ToolOptions(): ReactElement {
           />
         </AutoNavigationScope>
       </Row>
-
-      {look && <LookSections look={look} />}
     </>
   );
 }
@@ -155,110 +146,33 @@ interface LookSectionsProps {
 function LookSections({ look }: Readonly<LookSectionsProps>): ReactElement {
   const translate = useTranslate();
 
-  const styleNames = bindings.useStyles();
+  const all = bindings.useStyles();
 
-  // The editor's dropdowns have their own look, and the editor is where stones need a hint.
-  const dropdownTheme = bindings.useStonesHint() ? editorDropdownTheme : gameDropdownTheme;
-
-  const { parameters } = look;
-
-  const isDumped = parameters.Tumble > 0;
+  const style = all.find(known => known.id == look.style);
 
   return (
     <>
-      <Row
-        title={translate('BreakwaterTool.Tool.STYLE')}
-        description={translate('BreakwaterTool.Tool.ROW_DESCRIPTION[Style]')}>
-        <Dropdown
-          theme={dropdownTheme}
-          content={styleNames.map(name => (
-            <DropdownItem
-              key={name}
-              className={styles.toolOptionsStyleItem}
-              focusKey={name}
-              value={name}
-              selected={name == look.style}
-              onChange={bindings.applyStyle}>
-              {translate(`BreakwaterTool.Style.NAME[${name}]`, name)}
-            </DropdownItem>
-          ))}>
-          <DropdownToggle
-            className={`${dropdownTheme.dropdownToggle} ${toolOptionsClasses.dropdownToggle} ${styles.toolOptionsStyle}`}>
-            {look.style
-              ? translate(`BreakwaterTool.Style.NAME[${look.style}]`, look.style)
-              : translate('BreakwaterTool.Tool.STYLE_CUSTOM')}
-          </DropdownToggle>
-        </Dropdown>
-      </Row>
+      <StyleRow choices={all} chosen={style} />
 
-      <StonesRow stones={look.stones} />
+      {!style && (
+        <div className={styles.toolOptionsNote}>
+          {translate('BreakwaterTool.Tool.STYLE_UNKNOWN_NOTE')}
+        </div>
+      )}
 
-      <Row
-        title={translate('BreakwaterTool.Tool.PLACEMENT')}
-        description={translate('BreakwaterTool.Tool.ROW_DESCRIPTION[Placement]')}>
-        <AutoNavigationScope>
-          <ToolButton
-            className={styles.toolOptionsLaid}
-            focusKey='laid'
-            src={laidSrc}
-            selected={!isDumped}
-            tooltip={
-              <TooltipLayout
-                title={translate('BreakwaterTool.Tool.PLACEMENT_VALUE[Laid]')}
-                description={translate('BreakwaterTool.Tool.PLACEMENT_DESCRIPTION[Laid]')}
-              />
-            }
-            onSelect={() => {
-              bindings.setParameter('Tumble', 0);
-            }}
-          />
+      {style?.hasStoneChoice && (
+        <>
+          <div className={styles.toolOptionsNote}>
+            {translate('BreakwaterTool.Tool.CUSTOM_NOTE')}
+          </div>
 
-          <ToolButton
-            className={styles.toolOptionsDumped}
-            focusKey='dumped'
-            src={dumpedSrc}
-            selected={isDumped}
-            tooltip={
-              <TooltipLayout
-                title={translate('BreakwaterTool.Tool.PLACEMENT_VALUE[Dumped]')}
-                description={translate('BreakwaterTool.Tool.PLACEMENT_DESCRIPTION[Dumped]')}
-              />
-            }
-            onSelect={() => {
-              if (!isDumped) {
-                bindings.setParameter('Tumble', DUMPED_TUMBLE);
-              }
-            }}
-          />
-        </AutoNavigationScope>
-      </Row>
+          <StonesRow stones={look.stones} />
 
-      <ParameterRow
-        name='Density'
-        value={parameters.Density}
-        min={0.5}
-        max={4}
-        step={0.05}
-        unit='percent'
-      />
+          <PlacementRow look={look} />
+        </>
+      )}
 
-      <ParameterRow
-        name='Embed'
-        value={parameters.Embed}
-        min={0}
-        max={0.9}
-        step={0.05}
-        unit='percent'
-      />
-
-      <ParameterRow
-        name='Irregularity'
-        value={parameters.Irregularity}
-        min={0}
-        max={0.5}
-        step={0.01}
-        unit='percent'
-      />
+      {style && <Controls style={style} look={look} isAdvanced={false} />}
 
       <Described description={translate('BreakwaterTool.Tool.ROW_DESCRIPTION[Toe]')}>
         <div className={styles.toolOptionsLegend}>
@@ -267,7 +181,51 @@ function LookSections({ look }: Readonly<LookSectionsProps>): ReactElement {
         </div>
       </Described>
 
-      <Advanced parameters={parameters} />
+      {style?.controls.some(control => control.isAdvanced) && (
+        <Advanced>
+          <Controls style={style} look={look} isAdvanced={true} />
+        </Advanced>
+      )}
+    </>
+  );
+}
+
+interface ControlsProps {
+  readonly style: bindings.Style;
+
+  readonly look: bindings.Look;
+
+  /**
+   * Whether to show the controls the style keeps under Advanced, or the others.
+   */
+  readonly isAdvanced: boolean;
+}
+
+/**
+ * The rows of the controls a style declares, in its order: a slider each, or a choice for a control
+ * that lists options. A control that needs another's value shows only while it has it.
+ */
+function Controls({ style, look, isAdvanced }: Readonly<ControlsProps>): ReactElement {
+  const shown = style.controls.filter(
+    control =>
+      control.isAdvanced == isAdvanced &&
+      (!control.needs || (bindings.valueOf(look, control.needs) ?? 0) > control.needsAbove)
+  );
+
+  return (
+    <>
+      {shown.map(control => {
+        const value = bindings.valueOf(look, control.id);
+
+        // Never for a look fitted to its style, which holds a value for each of its controls.
+        if (value == null) {
+          return null;
+        }
+
+        const ControlKind = control.options.length ? ChoiceRow : ControlRow;
+
+        return <ControlKind key={control.id} styleId={style.id} control={control} value={value} />;
+      })}
     </>
   );
 }
