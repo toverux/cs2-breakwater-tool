@@ -40,12 +40,17 @@ internal static class BreakwaterLayout {
   /// Per edge, from point i to i + 1, whether it is toe; null, or a list of another length or
   /// without a toe edge, leaves the choice to <see cref="ToeEdges"/>.
   /// </param>
+  /// <param name="props">
+  /// Per shape, which of the chosen props lists its stone, as an index. Null takes the shapes as
+  /// one prop.
+  /// </param>
   internal static LayoutResult Lay(
     IReadOnlyList<float2> polygon,
     IReadOnlyList<StoneShape> shapes,
     BreakwaterParameters parameters,
     ILayoutHost host,
-    IReadOnlyList<bool>? toeEdges = null
+    IReadOnlyList<bool>? toeEdges = null,
+    IReadOnlyList<int>? props = null
   ) {
     var area = BreakwaterLayout.Area(polygon);
 
@@ -63,18 +68,18 @@ internal static class BreakwaterLayout {
       };
     }
 
-    var (kept, sizes, centres) = BreakwaterLayout.Kept(shapes, parameters);
-    var leftOut = Enumerable.Range(0, shapes.Count).Except(kept).ToArray();
-    var meanSize = kept.Aggregate(float2.zero, (sum, i) => sum + sizes[i]) / kept.Length;
-    var stoneSpacing = meanSize.x * parameters.Packing;
-    var rowSpacing = meanSize.y * parameters.RowPacking;
-    var spacings = new float2(stoneSpacing, rowSpacing);
+    var (kept, centres, spacings, estimate, overLimit) =
+      BreakwaterLayout.Choose(area, shapes, parameters, props);
+
+    var leftOut = Enumerable.Range(0, shapes.Count).Except(kept).Except(overLimit).ToArray();
+    var (stoneSpacing, rowSpacing) = (spacings.x, spacings.y);
 
     // Stones that show no footprint leave nothing to space the rows by.
     if (!math.all(math.isfinite(spacings) & (spacings > 0f))) {
       return new LayoutResult {
         Verdict = LayoutVerdict.NoStone,
-        LeftOut = leftOut
+        LeftOut = leftOut,
+        OverLimit = overLimit
       };
     }
 
@@ -82,14 +87,13 @@ internal static class BreakwaterLayout {
       ? toeEdges.ToArray()
       : BreakwaterLayout.ToeEdges(polygon, host, parameters);
 
-    var estimate = (double) area / (stoneSpacing * rowSpacing) * parameters.Layers;
-
     if (estimate > BreakwaterLayout.Guard) {
       return new LayoutResult {
         Verdict = LayoutVerdict.OverGuard,
         Estimate = (int) Math.Min(estimate, int.MaxValue),
         ToeEdges = toe,
         LeftOut = leftOut,
+        OverLimit = overLimit,
         StoneSpacing = stoneSpacing,
         RowSpacing = rowSpacing
       };
@@ -106,6 +110,7 @@ internal static class BreakwaterLayout {
         Estimate = (int) estimate,
         ToeEdges = toe,
         LeftOut = leftOut,
+        OverLimit = overLimit,
         Rows = rows,
         FieldCells = grid.NodeCount,
         StoneSpacing = stoneSpacing,
@@ -119,6 +124,7 @@ internal static class BreakwaterLayout {
       Estimate = (int) estimate,
       ToeEdges = toe,
       LeftOut = leftOut,
+      OverLimit = overLimit,
       Rows = rows,
       FieldCells = grid.NodeCount,
       StoneSpacing = stoneSpacing,
@@ -190,16 +196,19 @@ internal static class BreakwaterLayout {
   }
 
   /// <summary>
-  /// The shapes the size tolerance keeps, as indices: those whose footprint area is within it of
-  /// the median one.
+  /// The shapes a layout lays over an area, and why it leaves out the others.
+  /// The size tolerance keeps the shapes whose footprint area is within it of the median one.
+  /// While their estimate passes <see cref="Guard"/>, the chosen prop whose median footprint is the
+  /// smallest is left out, and the tolerance applied again to the rest: what the player would get
+  /// by removing it. Where the last prop alone still passes, every prop stays, and none is laid.
   /// </summary>
-  /// <returns>
-  /// The indices kept, with each shape's footprint along and across the row once laid, and its
-  /// footprint centre.
-  /// </returns>
-  internal static (int[] Kept, float2[] Sizes, float2[] Centres) Kept(
+  /// <param name="area">The outline's area; zero judges the sizes alone.</param>
+  /// <param name="props">See <see cref="Lay"/>.</param>
+  internal static StoneChoice Choose(
+    float area,
     IReadOnlyList<StoneShape> shapes,
-    BreakwaterParameters parameters
+    BreakwaterParameters parameters,
+    IReadOnlyList<int>? props = null
   ) {
     var sizes = new float2[shapes.Count];
     var centres = new float2[shapes.Count];
@@ -214,13 +223,59 @@ internal static class BreakwaterLayout {
 
     // Stored as floats, so the median's own ratio is exactly 1 in the game's double arithmetic too.
     var areas = sizes.Select(static size => size.x * size.y).ToArray();
-    var medianArea = areas.OrderBy(static a => a).ElementAt(areas.Length / 2);
 
-    var kept = Enumerable.Range(0, shapes.Count)
-      .Where(i => Math.Abs((areas[i] / medianArea) - 1f) <= parameters.SizeTolerance)
-      .ToArray();
+    var left = Enumerable.Range(0, shapes.Count).ToList();
+    var all = Within();
+    var choice = all;
 
-    return (kept, sizes, centres);
+    while (choice.Estimate > BreakwaterLayout.Guard) {
+      var byProp = left.GroupBy(PropOf).ToArray();
+
+      if (byProp.Length == 1) {
+        return all;
+      }
+
+      var smallest = byProp
+        .OrderBy(prop => BreakwaterLayout.Median(prop.Select(i => areas[i])))
+        .First()
+        .Key;
+
+      left.RemoveAll(i => PropOf(i) == smallest);
+      choice = Within();
+    }
+
+    return choice;
+
+    int PropOf(int shape) => props?[shape] ?? 0;
+
+    StoneChoice Within() {
+      var centreArea = BreakwaterLayout.Median(left.Select(i => areas[i]));
+
+      var kept = left
+        .Where(i => Math.Abs((areas[i] / centreArea) - 1f) <= parameters.SizeTolerance)
+        .ToArray();
+
+      var meanSize = kept.Aggregate(float2.zero, (sum, i) => sum + sizes[i]) / kept.Length;
+      var spacings = new float2(meanSize.x * parameters.Packing, meanSize.y * parameters.RowPacking);
+      var isSpaced = math.all(math.isfinite(spacings) & (spacings > 0f));
+
+      return new StoneChoice(
+        kept,
+        centres,
+        spacings,
+        isSpaced ? (double) area / (spacings.x * spacings.y) * parameters.Layers : 0,
+        [.. Enumerable.Range(0, shapes.Count).Except(left)]
+      );
+    }
+  }
+
+  /// <summary>
+  /// The upper median, one of the areas itself.
+  /// </summary>
+  private static float Median(IEnumerable<float> areas) {
+    var sorted = areas.OrderBy(static area => area).ToArray();
+
+    return sorted[sorted.Length / 2];
   }
 
   /// <summary>

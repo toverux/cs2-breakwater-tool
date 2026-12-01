@@ -1,6 +1,7 @@
 import type { ModRegistrar } from 'cs2/modding';
 import { preloadImages } from 'cs2/utils';
 import { register as registerBreakwaterTool } from './breakwater-tool';
+import { registerAssetMenu } from './breakwater-tool/asset-menu';
 import editorIconSrc from './icons/breakwater-tool-editor.svg';
 import landscapingIconSrc from './icons/breakwater-tool-landscaping.svg';
 import { iconsole } from './iconsole';
@@ -18,7 +19,7 @@ preloadImages([editorIconSrc, landscapingIconSrc]);
  * The features registering on the game's UI, each on its own: one that throws is reported and
  * skipped, and the others still register.
  */
-const registrars: readonly ModRegistrar[] = [registerBreakwaterTool];
+const registrars: readonly ModRegistrar[] = [registerBreakwaterTool, registerAssetMenu];
 
 const register: ModRegistrar = moduleRegistry => {
   // The game calls every mod's registrar in one loop with no try/catch, so a throw here would also

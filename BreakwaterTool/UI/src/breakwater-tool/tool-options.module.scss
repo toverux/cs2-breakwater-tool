@@ -39,6 +39,14 @@
     font-size: vanilla.$font-size-s;
   }
 
+  &-alert {
+    @include common.stable-class;
+
+    padding: 6rem 10rem;
+    color: vanilla.$warning-color;
+    font-size: vanilla.$font-size-s;
+  }
+
   // What the panel says of the chosen style, under its row.
   &-note {
     @include common.stable-class;

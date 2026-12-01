@@ -26,8 +26,8 @@ export interface StyleRowProps {
 export function StyleRow({ choices, chosen }: Readonly<StyleRowProps>): ReactElement {
   const translate = useTranslate();
 
-  // The editor's dropdowns have their own look, and the editor is where stones need a hint.
-  const dropdownTheme = bindings.useStonesHint() ? editorDropdownTheme : gameDropdownTheme;
+  // The editor's dropdowns have their own look.
+  const dropdownTheme = bindings.useIsEditor() ? editorDropdownTheme : gameDropdownTheme;
 
   return (
     <Row

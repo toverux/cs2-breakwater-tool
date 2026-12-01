@@ -11,6 +11,7 @@ using Game.Prefabs;
 using Game.SceneFlow;
 using Game.UI;
 using Game.UI.Editor;
+using Game.UI.Localization;
 using Unity.Entities;
 using UnityEngine;
 
@@ -70,9 +71,10 @@ namespace BreakwaterTool.Systems {
 
     private bool wasActive;
 
-    // The Stones row's category, null until read; read again as the tool turns on or off.
-    // [PERF] Read once an activation, in place of every frame: it changes only with the load.
-    private Entity? stoneCategory;
+    // The stone the Stones row's add tile selects in the asset menu and its category, null until
+    // read; read again as the tool turns on or off.
+    // [PERF] Read once an activation, in place of every frame: they change only with the load.
+    private (Entity Stone, Entity Category)? addedFrom;
 
     // Whether Find It is loaded, read at each load: every mod's OnLoad has run by then.
     private bool hasFindIt;
@@ -119,18 +121,54 @@ namespace BreakwaterTool.Systems {
         );
 
         this.AddUpdateBinding(
-          new GetterValueBinding<Entity>(
+          new GetterValueBinding<LocalizedString?>(
             BreakwaterToolUISystem.BindingGroup,
-            "stoneCategory",
-            () => this.stoneCategory ??= this.GetStoneCategory()
+            "refusal",
+            () => this.tool.Refusal,
+            ValueWritersStruct.Nullable(new ValueWriter<LocalizedString>())
           )
         );
 
         this.AddUpdateBinding(
-          new GetterValueBinding<string>(
+          new GetterValueBinding<LocalizedString?>(
             BreakwaterToolUISystem.BindingGroup,
-            "stonesHint",
-            this.GetStonesHint
+            "nothingLaid",
+            () => this.tool.NothingLaid,
+            ValueWritersStruct.Nullable(new ValueWriter<LocalizedString>())
+          )
+        );
+
+        this.AddUpdateBinding(
+          new GetterValueBinding<Entity>(
+            BreakwaterToolUISystem.BindingGroup,
+            "stone",
+            () => (this.addedFrom ??= this.GetAddedFrom()).Stone
+          )
+        );
+
+        this.AddUpdateBinding(
+          new GetterValueBinding<Entity>(
+            BreakwaterToolUISystem.BindingGroup,
+            "stoneCategory",
+            () => (this.addedFrom ??= this.GetAddedFrom()).Category
+          )
+        );
+
+        this.AddUpdateBinding(
+          new GetterValueBinding<Entity>(
+            BreakwaterToolUISystem.BindingGroup,
+            "item",
+            this.GetItem
+          )
+        );
+
+        // The UI reads Find It's own bindings only where this holds: a binding no mod serves logs a
+        // warning in the game's UI log at each subscription.
+        this.AddUpdateBinding(
+          new GetterValueBinding<bool>(
+            BreakwaterToolUISystem.BindingGroup,
+            "hasFindIt",
+            () => this.hasFindIt
           )
         );
 
@@ -182,15 +220,15 @@ namespace BreakwaterTool.Systems {
         );
 
         this.AddBinding(
-          new TriggerBinding(BreakwaterToolUISystem.BindingGroup, "reshuffle", this.tool.Reshuffle)
+          new TriggerBinding<Entity>(
+            BreakwaterToolUISystem.BindingGroup,
+            "toggleStone",
+            this.tool.ToggleStone
+          )
         );
 
         this.AddBinding(
-          new TriggerBinding(
-            BreakwaterToolUISystem.BindingGroup,
-            "expectOffer",
-            this.tool.ExpectOffer
-          )
+          new TriggerBinding(BreakwaterToolUISystem.BindingGroup, "reshuffle", this.tool.Reshuffle)
         );
 
         this.AddBinding(
@@ -228,7 +266,7 @@ namespace BreakwaterTool.Systems {
 
       if (isActive != this.wasActive) {
         this.FollowInEditorToolbar(isActive);
-        this.stoneCategory = null;
+        this.addedFrom = null;
       }
 
       this.wasActive = isActive;
@@ -376,27 +414,26 @@ namespace BreakwaterTool.Systems {
     }
 
     /// <summary>
-    /// The asset menu's category of stones, the one the default style's stones show in, which the
-    /// Stones row opens; <see cref="Entity.Null"/> in the editor, which has no asset menu, and
-    /// where the game lacks it.
+    /// The default style's first stone and the asset menu's category it shows in, which the Stones
+    /// row's add tile opens; <see cref="Entity.Null"/> both in the editor, which has no asset menu,
+    /// and where the game lacks them.
     /// </summary>
-    private Entity GetStoneCategory() =>
+    private (Entity Stone, Entity Category) GetAddedFrom() =>
       GameManager.instance.gameMode is GameMode.Game &&
       this.breakwaters.DefaultStones.FirstOrDefault() is var stone &&
-      this.EntityManager.TryGetComponent<UIObjectData>(stone, out var item)
-        ? item.m_Group
-        : Entity.Null;
+      this.EntityManager.TryGetComponent<UIObjectData>(stone, out var item) &&
+      item.m_Group != Entity.Null
+        ? (stone, item.m_Group)
+        : (Entity.Null, Entity.Null);
 
     /// <summary>
-    /// How stones are added where the asset menu cannot: in the editor, through Find It, or not at
-    /// all without it; empty in a game.
+    /// The tool's item in the Landscaping menu, which the asset menu keeps selected while it picks
+    /// stones; <see cref="Entity.Null"/> where the menu lacks it.
     /// </summary>
-    private string GetStonesHint() =>
-      GameManager.instance.gameMode is not GameMode.Editor
-        ? ""
-        : this.hasFindIt
-          ? "FindIt"
-          : "NoFindIt";
+    private Entity GetItem() =>
+      this.tool.Prefab is {} prefab && this.prefabSystem.TryGetEntity(prefab, out var item)
+        ? item
+        : Entity.Null;
 
     /// <summary>
     /// The locale id of Anarchy's editor option when the stones lie unprotected for it being off,

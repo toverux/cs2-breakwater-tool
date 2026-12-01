@@ -64,14 +64,20 @@ internal static class BreakwaterStyles {
     IStoneCatalog catalog,
     ILayoutHost host,
     IReadOnlyList<bool>? toeEdges = null
-  ) =>
-    BreakwaterStyles.Find(look.Style) is {} style
-      ? style.Lay(
-        polygon,
-        look,
-        [.. style.StonesOf(look, catalog).Select(catalog.Shape)],
-        host,
-        toeEdges
-      )
-      : BreakwaterStyles.Unknown;
+  ) {
+    if (BreakwaterStyles.Find(look.Style) is not {} style) {
+      return BreakwaterStyles.Unknown;
+    }
+
+    var stones = style.StonesOf(look, catalog);
+
+    return style.Lay(
+      polygon,
+      look,
+      [.. stones.Select(stone => catalog.Shape(stone.Stone))],
+      host,
+      toeEdges,
+      [.. stones.Select(static stone => stone.Prop)]
+    );
+  }
 }

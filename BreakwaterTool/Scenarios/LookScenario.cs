@@ -24,9 +24,9 @@ using Transform = Game.Objects.Transform;
 namespace BreakwaterTool.Scenarios;
 
 /// <summary>
-/// The look in a new city: what the asset menu does on a curated style and its ways into Custom's
+/// The look in a new city: what the asset menu does on a curated style and how it picks Custom's
 /// stones, the look kept for the next session, the plants a breakwater clears and Revert puts back,
-/// a slider on a slow breakwater, and a switch of style.
+/// a slider on a slow breakwater, a switch of style, and a look past the stone limit.
 /// The tests run in the order they are declared, each from the tool as the one before left it.
 /// </summary>
 [TestDescriptor($"{nameof(BreakwaterTool)}: Look", ScenarioRegistry.ScenarioCategory)]
@@ -45,26 +45,12 @@ internal sealed class LookScenario : ModTestScenario {
     LookScenario.ShownCategory, "toolbar.selectAssetCategory", "toolbar.selectAsset"
   ];
 
-  // The player's look, put back at the end: the scenario starts from none.
-  private string userLook = "";
-
   private BreakwaterToolSystem Tool => this.World.GetExistingSystemManaged<BreakwaterToolSystem>();
 
   private BreakwaterSystem Breakwaters => this.World.GetExistingSystemManaged<BreakwaterSystem>();
 
-  protected override Task OnPrepare() {
-    this.userLook = Mod.Settings.LastLook;
-    Mod.Settings.LastLook = "";
-
-    return Task.CompletedTask;
-  }
-
   protected override Task OnCleanup() {
-    // Forgotten first, so that leaving the tool on the way out keeps none of the scenario's look.
-    BreakwaterToolSystem.DebugForgetLook();
     BreakwaterToolSystem.DebugHoldPointer(null);
-    Mod.Settings.LastLook = this.userLook;
-    Mod.Settings.ApplyAndSave();
 
     return base.OnCleanup();
   }
@@ -89,7 +75,7 @@ internal sealed class LookScenario : ModTestScenario {
 
   [Test]
   [UsedImplicitly]
-  private async Task AssetMenu_AddsStonesAndKeepsTheTool() {
+  private async Task AssetMenu_PicksStonesAndKeepsTheTool() {
     var toolSystem = this.World.GetExistingSystemManaged<ToolSystem>();
     // Other mods' tools may go ahead, as they do the same: a tool of the game's must not.
     var ahead = toolSystem.tools.Take(toolSystem.tools.IndexOf(this.Tool)).ToArray();
@@ -143,11 +129,18 @@ internal sealed class LookScenario : ModTestScenario {
       $"Switched to Custom, the tool holds the default style's stones: {this.Chosen()}."
     );
 
-    // What the Stones row's add tile sends.
-    var changes = await this.RunScript(
-      "engine.trigger('breakwaterTool.tool.expectOffer'); " +
-      $"engine.trigger('toolbar.selectAssetCategory', {LookScenario.Js(category)});"
-    );
+    var told = new List<PrefabBase>();
+
+    void Tell(PrefabBase prefab) => told.Add(prefab);
+
+    toolSystem.EventPrefabChanged += Tell;
+
+    // What the Stones row's add tile sends, the menu closed: the tool was entered by its key.
+    // Sent twice, as from a tile clicked again while Find It hides the menu it opened.
+    var changes = await this.RunScript(LookScenario.SelectAsset(boulder)) +
+      await this.RunScript(LookScenario.SelectAsset(boulder));
+
+    toolSystem.EventPrefabChanged -= Tell;
 
     this.Check(
       this.Shown() == category &&
@@ -159,6 +152,22 @@ internal sealed class LookScenario : ModTestScenario {
       $"{this.Chosen()}."
     );
 
+    // Find It closes its panel on it, which uncovers the asset menu.
+    this.Check(
+      told.Count(prefab => prefab.name == this.NameOf(boulder)) == 2,
+      "The tool says it took the add tile's stone at each offer, the stone it already shows too: " +
+      $"told {string.Join(", ", told.Select(static prefab => prefab.name))}."
+    );
+
+    // The toolbar offers the category's remembered asset again, as a click on its tab does.
+    changes = await this.RunScript(LookScenario.SelectCategory(category));
+
+    this.Check(
+      this.Tool.IsActive && changes == 0 && this.Tool.Look.StonePrefabs.SequenceEqual(stones),
+      "Opening the category shown again adds nothing, the tool kept: active " +
+      $"{this.Tool.IsActive}, {changes} changes, stones {this.Chosen()}."
+    );
+
     var stone = this.Prefabs<ObjectData>()
       .FirstOrDefault(prefab =>
         this.CategoryOf(prefab) == category &&
@@ -166,27 +175,51 @@ internal sealed class LookScenario : ModTestScenario {
         !stones.Contains(prefab)
       );
 
-    changes = await this.RunScript(LookScenario.SelectAsset(stone));
+    changes = await this.RunScript(LookScenario.ToggleStone(stone));
 
     this.Check(
       this.Tool.IsActive && changes == 1 && this.Tool.Look.StonePrefabs.Contains(stone),
       $"A click on another stone of the category, {this.NameOf(stone)}, adds it, the tool kept: " +
-      $"active {this.Tool.IsActive}, {changes} changes, " +
-      $"stones {this.Chosen()}."
+      $"active {this.Tool.IsActive}, {changes} changes, stones {this.Chosen()}."
     );
 
-    await this.CheckRefusal();
+    changes = await this.RunScript(LookScenario.ToggleStone(stone));
 
-    // A terraforming prefab is no object, which only its own tool takes.
+    this.Check(
+      this.Tool.IsActive && changes == 1 && this.Tool.Look.StonePrefabs.SequenceEqual(stones),
+      $"A second click on {this.NameOf(stone)} takes it out again: active {this.Tool.IsActive}, " +
+      $"{changes} changes, stones {this.Chosen()}."
+    );
+
+    // The stones' category also holds buildings, which only their own tool takes.
+    var building = this.Prefabs<BuildingData>()
+      .FirstOrDefault(prefab => this.CategoryOf(prefab) == category);
+
+    if (building != Entity.Null) {
+      changes = await this.RunScript(LookScenario.ToggleStone(building));
+
+      this.Check(
+        !this.Tool.IsActive &&
+        toolSystem.activeTool is ObjectToolSystem &&
+        this.Tool.Look.StonePrefabs.SequenceEqual(stones),
+        $"A click on a building of the category, {this.NameOf(building)}, leaves for its own " +
+        $"tool, the stones as they were: {toolSystem.activeTool.toolID}, stones {this.Chosen()}."
+      );
+
+      this.Tool.Toggle();
+      await this.WaitFrames(5);
+    }
+
+    // A category whose asset the tool cannot lay, a terraforming one, goes to its own tool.
     var terraform = this.Prefabs<TerraformingData>()
       .FirstOrDefault(prefab => this.CategoryOf(prefab) != Entity.Null);
 
+    await this.RunScript(LookScenario.SelectAsset(boulder));
     await this.RunScript(LookScenario.SelectCategory(this.CategoryOf(terraform)));
-    await this.RunScript(LookScenario.SelectAsset(terraform));
 
     this.Check(
       !this.Tool.IsActive && toolSystem.activeTool is TerrainToolSystem,
-      $"A click on a terraforming prefab, {this.NameOf(terraform)}, leaves for the terrain tool: " +
+      $"Opening the category of {this.NameOf(terraform)} leaves for the terrain tool: " +
       $"{toolSystem.activeTool.toolID}."
     );
 
@@ -200,68 +233,37 @@ internal sealed class LookScenario : ModTestScenario {
       $"The default style's stone has a thumbnail for the Stones row: {thumbnail}."
     );
 
-    // An object the tool could lay, from another menu, as Find It offers one on a plain click.
+    this.Tool.Toggle();
+    await this.WaitFrames(5);
+
+    // Entered by its key, the tool shows no category: an offer of a prop it can lay, as Find It's
+    // reopening sends, keeps the tool and changes no stone, and any other goes to its own tool.
     var prop = this.Prefabs<ObjectData>()
       .FirstOrDefault(other =>
         this.Breakwaters.CanLay(other) && !this.IsOfMenu(this.CategoryOf(other), category)
       );
 
-    this.Tool.Toggle();
+    var isKept = this.Offer(prop);
+
     await this.WaitFrames(5);
 
-    // Entered by its key, the tool shows no category: a stone not among the stones goes to its own
-    // tool, and the one Find It offers again as it reopens, its active prefab, which it keeps among
-    // the stones, keeps the tool.
-    var unchosen = this.Prefabs<ObjectData>()
-      .FirstOrDefault(prefab =>
-        this.CategoryOf(prefab) == category &&
-        this.Breakwaters.CanLay(prefab) &&
-        !this.Tool.Look.StonePrefabs.Contains(prefab)
-      );
+    this.Check(
+      isKept && this.Tool.IsActive && this.Tool.Look.StonePrefabs.SequenceEqual(stones),
+      $"A prop of another menu, {this.NameOf(prop)}, offered keeps the tool and the stones: " +
+      $"active {this.Tool.IsActive}, stones {this.Chosen()}."
+    );
 
-    var isLeft = this.Offer(unchosen);
+    var tree = this.Prefabs<TreeData>().FirstOrDefault();
+    var isLeft = this.Offer(tree);
 
     await this.WaitFrames(5);
 
     this.Check(
       isLeft && !this.Tool.IsActive && toolSystem.activeTool is ObjectToolSystem,
-      $"A stone not chosen, {this.NameOf(unchosen)}, offered with no category shown leaves for " +
-      $"the object tool: {toolSystem.activeTool.toolID}."
+      $"A tree, {this.NameOf(tree)}, offered leaves for the object tool: " +
+      $"{toolSystem.activeTool.toolID}."
     );
 
-    this.Tool.Toggle();
-    await this.WaitFrames(5);
-
-    var chosen = this.Tool.Look.StonePrefabs.ToArray();
-    var isKept = this.Offer(stone);
-
-    await this.WaitFrames(5);
-
-    this.Check(
-      isKept &&
-      this.Tool.IsActive &&
-      this.Tool.Look.StonePrefabs.SequenceEqual(chosen) &&
-      this.Shown() == category,
-      $"A stone already chosen, {this.NameOf(stone)}, offered with no category shown keeps the " +
-      $"tool and the stones, and the toolbar shows its category: active {this.Tool.IsActive}, " +
-      $"{toolSystem.activeTool.toolID}, stones {this.Chosen()}, shown " +
-      $"{this.NameOf(this.Shown())}."
-    );
-
-    // Among the stones too, which keeps the tool only while no category is shown.
-    BreakwaterToolSystem.DebugAddStone(prop);
-
-    var isActivated = this.Offer(prop);
-
-    await this.WaitFrames(5);
-
-    this.Check(
-      isActivated && !this.Tool.IsActive && toolSystem.activeTool is ObjectToolSystem,
-      $"An object of another menu, {this.NameOf(prop)}, leaves for the object tool though the " +
-      $"tool could lay it and holds it among the stones: {toolSystem.activeTool.toolID}."
-    );
-
-    BreakwaterToolSystem.DebugRemoveStone(prop);
     toolSystem.activeTool = this.World.GetExistingSystemManaged<DefaultToolSystem>();
     await this.WaitFrames(5);
 
@@ -282,7 +284,8 @@ internal sealed class LookScenario : ModTestScenario {
       this.Tool.IsActive &&
       this.Tool.Picked == Entity.Null &&
       custom.Parameters is { Tumble: 0.35f } &&
-      custom.StonePrefabs.Count == 2,
+      custom.Style is CustomStyle.Id &&
+      custom.StonePrefabs.SequenceEqual(this.Breakwaters.DefaultStones),
       "The tool, nothing picked, holds a Custom look of its own: " +
       $"{BreakwaterToolSystem.DebugLook()}."
     );
@@ -517,8 +520,9 @@ internal sealed class LookScenario : ModTestScenario {
   }
 
   /// <summary>
-  /// Find It's Shift-click, which deselects the stones outside its range, then selects the range;
-  /// and its Ctrl-click on a curated style, which changes nothing.
+  /// Find It's contract: a select on a curated style, which a Ctrl-click in Find It sends, and its
+  /// Shift-click, which deselects the stones outside its range, then selects the range; each change
+  /// of the stones raises the event Find It reads them again on.
   /// </summary>
   [Test]
   [UsedImplicitly]
@@ -526,12 +530,18 @@ internal sealed class LookScenario : ModTestScenario {
     var prefabSystem = this.World.GetExistingSystemManaged<PrefabSystem>();
     var record = BreakwaterApi.List()[0];
     var stones = this.Breakwaters.DefaultStones;
+    var raised = 0;
+
+    void Count() => raised++;
+
+    this.Tool.SelectedPrefabsChanged += Count;
 
     BreakwaterToolSystem.DebugPick(record);
     await this.WaitFrames(5);
 
     var styled = this.Tool.Look;
 
+    raised = 0;
     this.Tool.SelectPrefab(prefabSystem.GetPrefab<PrefabBase>(stones[0]));
     await this.WaitFrames(5);
 
@@ -539,13 +549,20 @@ internal sealed class LookScenario : ModTestScenario {
       styled.Style is RockArmour.Id &&
       this.Tool.Look == styled &&
       !this.Tool.GetSelectedPrefabs().Any() &&
-      this.Tool.Refusal?.id == "BreakwaterTool.Tool.REFUSED[StyleStones]",
+      this.Tool.Refusal?.id == "BreakwaterTool.Tool.REFUSED[StyleStones]" &&
+      raised == 0,
       "On a curated style, a select from Find It changes nothing and says why, and Find It reads " +
-      $"no prefab as selected: {BreakwaterToolSystem.DebugLook()}, refusal {this.Tool.Refusal?.id}."
+      $"no prefab as selected: {BreakwaterToolSystem.DebugLook()}, refusal " +
+      $"{this.Tool.Refusal?.id}, raised {raised}."
     );
 
     BreakwaterToolSystem.DebugSetStyle(CustomStyle.Id);
     await this.WaitFrames(5);
+
+    this.Check(
+      raised == 1 && this.Tool.GetSelectedPrefabs().Count() == this.Tool.Look.StonePrefabs.Count,
+      $"Switched to Custom, Find It is told of the stones it can now read: raised {raised}."
+    );
 
     var chosen = this.Tool.Look.StonePrefabs.ToArray();
     var category = this.CategoryOf(chosen[0]);
@@ -559,6 +576,8 @@ internal sealed class LookScenario : ModTestScenario {
       .ToArray();
 
     var revision = this.Breakwaters.Revision;
+
+    raised = 0;
 
     foreach (var stone in chosen) {
       this.Tool.DeselectPrefab(prefabSystem.GetPrefab<PrefabBase>(stone));
@@ -577,9 +596,297 @@ internal sealed class LookScenario : ModTestScenario {
       range.Length == 2 &&
       this.Tool.Look.StonePrefabs.SequenceEqual(range) &&
       laid.SequenceEqual(range) &&
-      lays <= 2,
-      $"A range selected in Find It sets the stones to it in one lay: stones " +
-      $"{this.Chosen()}, {laid.Count} laid, revision +{lays}."
+      lays <= 2 &&
+      raised == chosen.Length + range.Length,
+      $"A range selected in Find It sets the stones to it in one lay, each change told: stones " +
+      $"{this.Chosen()}, {laid.Count} laid, revision +{lays}, raised {raised}."
+    );
+
+    this.Tool.SelectedPrefabsChanged -= Count;
+
+    this.Tool.Toggle();
+    await this.WaitFrames(5);
+    this.Tool.Toggle();
+    await this.WaitFrames(5);
+    BreakwaterToolSystem.DebugSetStyle(RockArmour.Id);
+    await this.WaitFrames(5);
+    this.Tool.SelectPrefab(prefabSystem.GetPrefab<PrefabBase>(stones[0]));
+    await this.WaitFrames(5);
+
+    var refusal = this.Tool.Refusal?.id;
+
+    BreakwaterToolSystem.DebugSetStyle(CustomStyle.Id);
+    await this.WaitFrames(5);
+
+    this.Check(
+      this.Tool.Picked == Entity.Null &&
+      refusal == "BreakwaterTool.Tool.REFUSED[StyleStones]" &&
+      this.Tool.Look.Style is CustomStyle.Id &&
+      this.Tool.Refusal is null,
+      "With nothing picked, the switch to Custom a refusal asks for clears it: refusal " +
+      $"{refusal}, then {this.Tool.Refusal?.id}, {BreakwaterToolSystem.DebugLook()}."
+    );
+
+    await this.Finish();
+  }
+
+  /// <summary>
+  /// The last stone taken out of a picked breakwater, which keeps its outline, and an outline laid
+  /// with no stone.
+  /// </summary>
+  [Test]
+  [UsedImplicitly]
+  private async Task Stones_TheLastOneOut_LeavesABreakwaterWithNone() {
+    var record = BreakwaterApi.List()[0];
+
+    // Picked afresh, so that Revert goes back to the stones the test before left it.
+    this.Tool.Toggle();
+    await this.WaitFrames(5);
+    this.Tool.Toggle();
+    await this.WaitFrames(5);
+    BreakwaterToolSystem.DebugPick(record);
+    await this.WaitFrames(5);
+
+    var picked = BreakwaterApi.Read(record);
+
+    foreach (var stone in this.Tool.Look.StonePrefabs.ToArray()) {
+      BreakwaterToolSystem.DebugRemoveStone(stone);
+    }
+
+    await this.WaitFrames(5);
+
+    var emptied = BreakwaterApi.Read(record);
+
+    this.Check(
+      picked is { Look.Style: CustomStyle.Id, Stones.Length: > 0 } &&
+      emptied is { Look.StonePrefabs.Count: 0, Stones.Length: 0 } &&
+      emptied.Polygon.SequenceEqual(picked.Polygon) &&
+      this.Tool.Picked == record &&
+      this.Tool.Refusal is null,
+      "Its last stone out, the picked breakwater keeps its outline and lays none: " +
+      $"{emptied?.Stones.Length} stones, {BreakwaterToolSystem.DebugLook()}, refusal " +
+      $"{this.Tool.Refusal?.id}."
+    );
+
+    BreakwaterToolSystem.DebugRevert();
+    await this.WaitFrames(5);
+
+    var reverted = BreakwaterApi.Read(record);
+
+    this.Check(
+      reverted?.Look == picked?.Look && reverted?.Stones.Length == picked?.Stones.Length,
+      $"Reverted, its stones are back: {reverted?.Stones.Length} of {picked?.Stones.Length}."
+    );
+
+    // Off and on again, nothing picked, the look is the next breakwater's.
+    this.Tool.Toggle();
+    await this.WaitFrames(5);
+    this.Tool.Toggle();
+    await this.WaitFrames(5);
+    BreakwaterToolSystem.DebugSetStyle(CustomStyle.Id);
+
+    foreach (var stone in this.Tool.Look.StonePrefabs.ToArray()) {
+      BreakwaterToolSystem.DebugRemoveStone(stone);
+    }
+
+    await this.WaitFrames(5);
+
+    var outline = picked?.Polygon.Select(static point => point + new float2(0f, 200f)).ToArray();
+    var outcome = BreakwaterApi.Create(outline ?? [], this.Tool.Look);
+
+    await this.WaitFrames(5);
+
+    this.Check(
+      this.Tool.Picked == Entity.Null &&
+      outcome.WhyNothing is null &&
+      BreakwaterApi.Read(outcome.Breakwater) is { Stones.Length: 0, Look.Style: CustomStyle.Id },
+      "An outline laid with no stone chosen is a breakwater with none: " +
+      $"{outcome.WhyNothing ?? "laid"}, {BreakwaterToolSystem.DebugLook()}."
+    );
+
+    await this.Finish();
+  }
+
+  /// <summary>
+  /// A look that passes the stone limit on the picked breakwater, kept with no stone and said in
+  /// the panel, said again at the next pick, and the stones back once the look comes under it.
+  /// </summary>
+  [Test]
+  [UsedImplicitly]
+  private async Task Look_OverTheLimit_IsKeptAndLaysNoStone() {
+    const string density = nameof(BreakwaterParameters.Density);
+
+    // A square of 80 m beside the first breakwater, which the densest look passes the limit on.
+    var first = BreakwaterApi.Read(BreakwaterApi.List()[0]);
+    var corner = first?.Polygon[0] ?? float2.zero;
+
+    float2[] square = [
+      corner + new float2(150f, 0f), corner + new float2(230f, 0f),
+      corner + new float2(230f, 80f), corner + new float2(150f, 80f)
+    ];
+
+    var record = BreakwaterApi.Create(square, first?.Look ?? this.Tool.Look).Breakwater;
+
+    this.Tool.Toggle();
+    await this.WaitFrames(5);
+    this.Tool.Toggle();
+    await this.WaitFrames(5);
+    BreakwaterToolSystem.DebugPick(record);
+    await this.WaitFrames(5);
+
+    var picked = BreakwaterApi.Read(record);
+
+    // Laid as the slider moves, as a quick breakwater is.
+    BreakwaterToolSystem.DebugLayoutCost(record, 0);
+    BreakwaterToolSystem.DebugSetControl(density, 100f);
+    await this.WaitFrames(5);
+
+    var kept = BreakwaterApi.Read(record);
+
+    this.Check(
+      picked is { Stones.Length: > 0 } &&
+      kept is { Stones.Length: 0 } &&
+      kept.Look.Controls[density] > picked.Look.Controls[density] &&
+      this.Tool.NothingLaid?.id == "BreakwaterTool.Tool.OVER_LIMIT" &&
+      this.Tool.Refusal is null &&
+      this.Tool.Picked == record,
+      "Past the stone limit, the picked breakwater keeps its look and lays no stone, the panel " +
+      $"saying why: {kept?.Stones.Length} stones, {BreakwaterToolSystem.DebugLook()}, nothing " +
+      $"laid {this.Tool.NothingLaid?.id}, refusal {this.Tool.Refusal?.id}."
+    );
+
+    this.Tool.Toggle();
+    await this.WaitFrames(5);
+    this.Tool.Toggle();
+    await this.WaitFrames(5);
+    BreakwaterToolSystem.DebugPick(record);
+    await this.WaitFrames(5);
+
+    this.Check(
+      this.Tool.NothingLaid is not null,
+      "Picked again, the panel says why it holds no stone, read from its look and outline."
+    );
+
+    BreakwaterToolSystem.DebugSetControl(density, picked?.Look.Controls[density] ?? 1f);
+    await this.WaitFrames(5);
+
+    this.Check(
+      BreakwaterApi.Read(record)?.Stones.Length == picked?.Stones.Length &&
+      this.Tool.NothingLaid is null,
+      "Back under the limit, its stones are laid again: " +
+      $"{BreakwaterApi.Read(record)?.Stones.Length} of {picked?.Stones.Length}, nothing laid " +
+      $"{this.Tool.NothingLaid?.id}."
+    );
+
+    var refused = BreakwaterApi.Edit(record, look: kept?.Look);
+
+    await this.WaitFrames(5);
+
+    var after = BreakwaterApi.Read(record);
+
+    this.Check(
+      refused is not null &&
+      after?.Stones.Length == picked?.Stones.Length &&
+      after?.Look.Controls[density] == picked?.Look.Controls[density],
+      "Past the stone limit, an edit through the API changes nothing and says why: " +
+      $"{refused ?? "laid"}, {after?.Stones.Length} of {picked?.Stones.Length} stones."
+    );
+
+    // The vanilla bulldozer deletes a stone with its link: the first breakwater, under the limit,
+    // holds no stone once its own are deleted so.
+    var under = BreakwaterApi.List()[0];
+
+    foreach (var stone in BreakwaterApi.Read(under)?.Stones ?? []) {
+      this.World.EntityManager.AddComponent<Deleted>(stone);
+    }
+
+    this.Tool.Toggle();
+    await this.WaitFrames(5);
+    this.Tool.Toggle();
+    await this.WaitFrames(5);
+    BreakwaterToolSystem.DebugPick(under);
+    await this.WaitFrames(5);
+
+    this.Check(
+      BreakwaterApi.Read(under) is { Stones.Length: 0 } && this.Tool.NothingLaid is null,
+      "Under the limit with its stones deleted by another tool, a pick says nothing of the " +
+      $"limit: {BreakwaterApi.Read(under)?.Stones.Length} stones, nothing laid " +
+      $"{this.Tool.NothingLaid?.id}."
+    );
+
+    BreakwaterApi.FitToTerrain(under);
+    await this.WaitFrames(5);
+
+    await this.Finish();
+  }
+
+  /// <summary>
+  /// Small stones beside large ones on a picked breakwater the small ones alone pass the stone
+  /// limit on: the large ones are laid, the small ones' tile says why they are not, and the small
+  /// ones alone lay nothing.
+  /// </summary>
+  [Test]
+  [UsedImplicitly]
+  private async Task Stones_PastTheLimit_TheLargerPropIsLaid() {
+    var boulders = BreakwaterSystem.DebugPrefabs("BoulderRandom01")[0];
+    var rocks = BreakwaterSystem.DebugPrefabs("RockRandom01")[0];
+
+    // A square of 120 m clear of the other tests' breakwaters, which Rock Random's 30 small rocks
+    // alone pass the limit on, where Boulder Random's 8 boulders do not.
+    var first = BreakwaterApi.Read(BreakwaterApi.List()[0]);
+    var corner = (first?.Polygon[0] ?? float2.zero) + new float2(260f, 0f);
+
+    float2[] square = [
+      corner, corner + new float2(120f, 0f), corner + new float2(120f, 120f),
+      corner + new float2(0f, 120f)
+    ];
+
+    var record = BreakwaterApi.Create(square, BreakwaterLook.Custom([boulders])).Breakwater;
+
+    this.Tool.Toggle();
+    await this.WaitFrames(5);
+    this.Tool.Toggle();
+    await this.WaitFrames(5);
+    BreakwaterToolSystem.DebugPick(record);
+    BreakwaterToolSystem.DebugLayoutCost(record, 0);
+    await this.WaitFrames(5);
+
+    var alone = BreakwaterApi.Read(record)?.Stones.Length;
+
+    BreakwaterToolSystem.DebugToggleStone(rocks);
+    await this.WaitFrames(5);
+
+    var both = BreakwaterApi.Read(record)?.Stones.Length;
+    var tiles = this.Tool.JudgeStones();
+
+    this.Check(
+      alone > 0 &&
+      both == alone &&
+      this.Tool.NothingLaid is null &&
+      tiles is [{ Laid: > 0, LeftOut: StoneLeftOut.None }, { Laid: 0, LeftOut: StoneLeftOut.Limit }],
+      "Rocks beside the boulders, the boulders alone are laid and the rocks' tile says the limit " +
+      $"left them out: {both} stones of {alone}, tiles " +
+      $"{string.Join(", ", tiles.Select(static tile => $"{tile.Name} {tile.Laid} {tile.LeftOut}"))}," +
+      $" {BreakwaterSystem.DebugLastLayout()}."
+    );
+
+    BreakwaterToolSystem.DebugRemoveStone(boulders);
+    await this.WaitFrames(5);
+
+    this.Check(
+      BreakwaterApi.Read(record) is { Stones.Length: 0 } && this.Tool.NothingLaid is not null,
+      "The rocks alone lay nothing, the panel saying why: " +
+      $"{BreakwaterApi.Read(record)?.Stones.Length} stones, nothing laid " +
+      $"{this.Tool.NothingLaid?.id}."
+    );
+
+    BreakwaterToolSystem.DebugToggleStone(boulders);
+    BreakwaterToolSystem.DebugRemoveStone(rocks);
+    await this.WaitFrames(5);
+
+    this.Check(
+      BreakwaterApi.Read(record)?.Stones.Length == alone && this.Tool.NothingLaid is null,
+      $"The boulders alone again, as many are laid: {BreakwaterApi.Read(record)?.Stones.Length}."
     );
 
     await this.Finish();
@@ -665,6 +972,14 @@ internal sealed class LookScenario : ModTestScenario {
     $"engine.trigger('toolbar.selectAsset', {LookScenario.Js(prefab)}, true);";
 
   /// <summary>
+  /// A click on an asset of the asset menu while the tool picks stones, which the UI sends to the
+  /// tool and to the toolbar (breakwater-tool.ts, toggleStone).
+  /// </summary>
+  private static string ToggleStone(Entity prefab) =>
+    $"engine.trigger('breakwaterTool.tool.toggleStone', {LookScenario.Js(prefab)}); " +
+    LookScenario.SelectAsset(prefab);
+
+  /// <summary>
   /// Offers a prefab to the tools as the game's lists and Find It do: whether a tool took it.
   /// </summary>
   private bool Offer(Entity prefab) =>
@@ -677,40 +992,6 @@ internal sealed class LookScenario : ModTestScenario {
   /// </summary>
   private static string Js(Entity entity) =>
     $"{{ index: {entity.Index}, version: {entity.Version} }}";
-
-  /// <summary>
-  /// Opens a category of the stones' menu holding no stone, and clicks an object of it: the tool
-  /// refuses the object, and stays.
-  /// </summary>
-  private async Task CheckRefusal() {
-    var stones = this.Shown();
-    var choice = this.Tool.Look.StonePrefabs.ToArray();
-
-    var tree = this.Prefabs<TreeData>()
-      .FirstOrDefault(prefab =>
-        this.IsOfMenu(this.CategoryOf(prefab), stones) && !this.Breakwaters.CanLay(prefab)
-      );
-
-    var trees = this.CategoryOf(tree);
-    var changes = await this.RunScript(LookScenario.SelectCategory(trees));
-
-    this.Check(
-      tree != Entity.Null && this.Tool.IsActive && changes == 0,
-      $"Opening {this.NameOf(trees)}, of the stones' menu, keeps the tool: active " +
-      $"{this.Tool.IsActive}, {changes} changes."
-    );
-
-    changes = await this.RunScript(LookScenario.SelectAsset(tree));
-
-    this.Check(
-      this.Tool.IsActive &&
-      this.Tool.Refusal?.id == "BreakwaterTool.Tool.REFUSED[NotAStone]" &&
-      changes == 0 &&
-      this.Tool.Look.StonePrefabs.SequenceEqual(choice),
-      $"A click on {this.NameOf(tree)} is refused, the tool kept: active {this.Tool.IsActive}, " +
-      $"refusal {this.Tool.Refusal?.id}, {changes} changes."
-    );
-  }
 
   /// <summary>
   /// Waits for a span of real time, which a wait in frames cannot promise.

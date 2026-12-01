@@ -29,14 +29,18 @@ $menu-text-1-disabled: var(--menuText1Disabled); // rgba(102, 102, 102, 0.8)
 $menu-text-1-inverted: var(--menuText1Inverted); // rgba(12, 26, 37, 0.8)
 $menu-text-1-normal: var(--menuText1Normal); // rgba(255, 255, 255, 0.8)
 $negative-color: #e95f4a; // #e95f4a
-$panel-blur: blur(5px); // blur(5px)
+$panel-blur: blur(5px); // blur(5px); none under body.no-panel-blur, which only the Legacy interface lets apply
 $panel-color-dark: rgba(24, 33, 51, 1); // rgba(24, 33, 51, var(--panelOpacityDark:1))
 $panel-color-normal: var(--panelColorNormal); // rgba(42, 55, 83, var(--panelOpacityNormal:1))
 $panel-gradient-end: var(--panelGradientEnd); // var(--gradientDarkBlueEnd:rgba(39, 55, 78, var(--gradientOpacity:0.9)))
 $panel-gradient-start: var(--panelGradientStart); // var(--gradientDarkBlueStart:rgba(45, 79, 92, var(--gradientOpacity:0.9)))
+$panel-radius: var(--panelRadius); // 14rem; 12rem under .overwrite-legacy
 $text-color: var(--textColor); // var(--normalTextColor:#F0FBFF)
 $warning-color: #ffa42d; // #ffa42d
 $panel-gradient-middle: var(--panelGradientMiddle); // var(--gradientDarkBlueMiddle:rgba(41,62,80,var(--gradientOpacity:0.9)))
+
+// The editor's panels: their footer, which holds the tool options panel there.
+$editor-footer-color: rgba(43, 51, 57, 0.8); // rgba(43, 51, 57, 0.8)
 
 // Game's "Legacy interface" vars
 $legacy-panel-color-dark: rgb(24, 33, 51, 0.6); // rgba(24, 33, 51, var(--panelOpacityDark))

@@ -1,3 +1,4 @@
+import { Localized } from 'cs2/l10n';
 import { preloadImages } from 'cs2/utils';
 import type { ReactElement } from 'react';
 import clearVegetationSrc from '../icons/breakwater-clear-vegetation.svg';
@@ -37,6 +38,10 @@ export function ToolOptions(): ReactElement {
 
   const isOutdated = bindings.useIsOutdated();
 
+  const refusal = bindings.useRefusal();
+
+  const nothingLaid = bindings.useNothingLaid();
+
   const editorOption = bindings.useEditorOptionOff();
 
   const look = bindings.useLook();
@@ -49,6 +54,20 @@ export function ToolOptions(): ReactElement {
             '{OPTION}',
             translate(editorOption) ?? editorOption
           )}
+        </div>
+      )}
+
+      {/* The tool's tooltip says it too, but the game draws it only over the city, never over a
+          panel, where a change made in the panel, the asset menu or Find It leaves the cursor. */}
+      {refusal && (
+        <div className={styles.toolOptionsAlert}>
+          <Localized value={refusal} />
+        </div>
+      )}
+
+      {nothingLaid && (
+        <div className={styles.toolOptionsAlert}>
+          <Localized value={nothingLaid} />
         </div>
       )}
 

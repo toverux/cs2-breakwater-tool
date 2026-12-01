@@ -1,5 +1,7 @@
 import { trigger, useValue } from 'cs2/api';
 import { type Entity, tool, toolbar } from 'cs2/bindings';
+import type { LocElement } from 'cs2/l10n';
+import { entityEquals } from 'cs2/utils';
 import { lazyBindValue } from './lazy-value-binding';
 
 const GROUP = 'breakwaterTool.tool';
@@ -111,7 +113,11 @@ export interface Stone {
 
   readonly laid: number;
 
-  readonly isUnprotectable: boolean;
+  /**
+   * Why none of its stones are laid, C# `StoneLeftOut`: their size, the stone limit, which the
+   * larger stones alone keep under, or Anarchy, which cannot protect them.
+   */
+  readonly leftOut: 'size' | 'limit' | 'unprotectable' | null;
 }
 
 /**
@@ -136,12 +142,9 @@ export interface Look {
 }
 
 /**
- * How stones are added in the editor, which has no asset menu: through Find It, or not at all
- * without it; empty in a game.
+ * The null entity, which the game's bindings send for none.
  */
-export type StonesHint = '' | 'FindIt' | 'NoFindIt';
-
-const NO_ENTITY: Entity = { index: 0, version: 0 };
+export const NO_ENTITY: Entity = { index: 0, version: 0 };
 
 const look$ = lazyBindValue<Look | null>(GROUP, 'look', null);
 
@@ -149,15 +152,30 @@ const styles$ = lazyBindValue<readonly Style[]>(GROUP, 'styles', []);
 
 const isOutdated$ = lazyBindValue<boolean>(GROUP, 'isOutdated', false);
 
+const refusal$ = lazyBindValue<LocElement | null>(GROUP, 'refusal', null);
+
+const nothingLaid$ = lazyBindValue<LocElement | null>(GROUP, 'nothingLaid', null);
+
+const stone$ = lazyBindValue<Entity>(GROUP, 'stone', NO_ENTITY);
+
 const stoneCategory$ = lazyBindValue<Entity>(GROUP, 'stoneCategory', NO_ENTITY);
 
-const stonesHint$ = lazyBindValue<StonesHint>(GROUP, 'stonesHint', '');
+const item$ = lazyBindValue<Entity>(GROUP, 'item', NO_ENTITY);
+
+const hasFindIt$ = lazyBindValue<boolean>(GROUP, 'hasFindIt', false);
 
 /**
  * Whether Breakwater Tool is the game's active tool.
  */
 export function useIsToolActive(): boolean {
   return useValue(tool.activeTool$).id == BREAKWATER_TOOL_ID;
+}
+
+/**
+ * Whether the game runs the editor, whose tool options panel hangs from the top of the screen.
+ */
+export function useIsEditor(): boolean {
+  return useValue(tool.isEditor$);
 }
 
 /**
@@ -197,6 +215,16 @@ export function useStyles(): readonly Style[] {
 }
 
 /**
+ * Whether the look's style takes a choice of stones, which the player makes.
+ */
+export function useHasStoneChoice(): boolean {
+  const look = useLook();
+  const styles = useStyles();
+
+  return look != null && styles.some(style => style.id == look.style && style.hasStoneChoice);
+}
+
+/**
  * The value a look holds of a control, or undefined where it holds none.
  */
 export function valueOf(look: Look, control: string): number | undefined {
@@ -211,16 +239,47 @@ export function useIsOutdated(): boolean {
 }
 
 /**
- * The asset menu's category of stones, or undefined where there is none to open.
+ * Why the tool refused the player's last action, until the next one; null when it did not.
  */
-export function useStoneCategory(): Entity | undefined {
-  const category = useValue(stoneCategory$());
-
-  return category.index == 0 ? undefined : category;
+export function useRefusal(): LocElement | null {
+  return useValue(refusal$());
 }
 
-export function useStonesHint(): StonesHint {
-  return useValue(stonesHint$());
+/**
+ * Why the picked breakwater holds no stone, while what it was given passes the stone limit; null
+ * otherwise.
+ */
+export function useNothingLaid(): LocElement | null {
+  return useValue(nothingLaid$());
+}
+
+/**
+ * The stone the Stones row's add tile shows in the asset menu and the category it opens there, or
+ * undefined where there is none to open.
+ */
+export function useStoneToShow():
+  | { readonly stone: Entity; readonly category: Entity }
+  | undefined {
+  const stone = useValue(stone$());
+  const category = useValue(stoneCategory$());
+
+  return stone.index == 0 ? undefined : { stone, category };
+}
+
+/**
+ * The tool's item in the Landscaping menu, which the asset menu keeps selected while it picks
+ * stones.
+ */
+export function useToolItem(): Entity {
+  return useValue(item$());
+}
+
+/**
+ * Whether Find It is loaded: Find It's own bindings are read only where it is, since a binding no
+ * mod serves logs a warning at each subscription.
+ */
+export function useHasFindIt(): boolean {
+  return useValue(hasFindIt$());
 }
 
 /**
@@ -243,6 +302,16 @@ export function removeStone(prefab: Entity): void {
 }
 
 /**
+ * A click on an asset of the asset menu while the tool picks stones: a stone leaves the choice, and
+ * a prop the tool can lay joins it. The toolbar selects it as on the game's own click, which gives
+ * anything else to its own tool and marks the asset there once the tool is left.
+ */
+export function toggleStone(prefab: Entity): void {
+  trigger(GROUP, 'toggleStone', prefab);
+  toolbar.selectAsset(prefab, true);
+}
+
+/**
  * Draws another arrangement of the same look.
  */
 export function reshuffle(): void {
@@ -257,23 +326,28 @@ export function clearVegetation(): void {
 }
 
 /**
- * Whether the asset menu shows a category.
+ * Whether the toolbar is on a category, whose menu another mod may hide, as Find It does under its
+ * panel.
  */
 export function useIsCategoryShown(category: Entity | undefined): boolean {
   const shown = useValue(toolbar.selectedAssetCategory$);
 
-  return category != null && shown.index == category.index && shown.version == category.version;
+  return category != null && entityEquals(shown, category);
 }
 
 /**
- * Opens the asset menu on a category with the tool kept: the tool is told first, so that it takes
- * the asset the menu then offers, the one last selected there, as shown and not as chosen.
- * Call it only while the menu shows another category: selecting the one it shows offers the tool
- * its selected asset again, as a click on that asset does, which adds it.
+ * Whether the asset menu is open, on any category; the tool's own button opens the tool without it.
  */
-export function openStoneCategory(category: Entity): void {
-  trigger(GROUP, 'expectOffer');
-  toolbar.selectAssetCategory(category);
+export function useIsAssetMenuShown(): boolean {
+  return useValue(toolbar.selectedAssetCategory$).index != 0;
+}
+
+/**
+ * Opens the asset menu on a stone's category with the tool kept: the toolbar offers the stone,
+ * which the tool takes as the asset the menu shows, adding no stone.
+ */
+export function showStone(stone: Entity): void {
+  toolbar.selectAsset(stone, true);
 }
 
 /**

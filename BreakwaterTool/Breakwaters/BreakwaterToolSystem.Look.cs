@@ -63,6 +63,10 @@ namespace BreakwaterTool.Breakwaters {
         return;
       }
 
+      // A refusal speaks of the style left: on a curated style, a select from Find It is refused
+      // with a request for Custom.
+      this.Refusal = null;
+
       if (id is not CustomStyle.Id) {
         this.ChangeLook(
           style.Defaults with {
@@ -136,11 +140,17 @@ namespace BreakwaterTool.Breakwaters {
     }
 
     /// <summary>
-    /// How each chosen prefab fares with the look's parameters, for the panel's Stones row; none
-    /// for a style that names its own stones.
+    /// How each chosen prefab fares with the look's parameters, over the picked breakwater's
+    /// outline, for the panel's Stones row; none for a style that names its own stones.
     /// </summary>
     internal StoneVerdict[] JudgeStones() =>
-      this.CanChooseStones ? this.breakwaters.Judge(this.Look.StonePrefabs, this.resolved) : [];
+      this.CanChooseStones
+        ? this.breakwaters.Judge(
+          this.Look.StonePrefabs,
+          this.resolved,
+          this.gestures.Picked is {} picked ? this.breakwaters.Read(picked)?.Polygon : null
+        )
+        : [];
 
     /// <summary>
     /// Changes the look: the picked breakwater is laid again with it and the panel shows what its
@@ -177,12 +187,19 @@ namespace BreakwaterTool.Breakwaters {
     /// Takes a look as the tool's own, and tells the panel.
     /// </summary>
     private void ShowLook(BreakwaterLook look) {
+      var wasChoosing = this.CanChooseStones;
+      var choice = this.Look.StonePrefabs;
+
       this.Look = look;
 
-      // On a style that names its own stones, by a switch, a pick, or a revert, no stone stands in
+      if (this.CanChooseStones != wasChoosing || !look.StonePrefabs.SequenceEqual(choice)) {
+        this.SelectedPrefabsChanged?.Invoke();
+      }
+
+      // On a style that names its own stones, by a switch, a pick, or a revert, no prop stands in
       // for the tool's own prefab any more.
       if (!this.CanChooseStones) {
-        this.offered = null;
+        this.shown = null;
       }
 
       this.resolved = BreakwaterStyles.Find(look.Style)?.Parameters(look) ??
@@ -200,9 +217,11 @@ namespace BreakwaterTool.Breakwaters {
     // [PERF] Twice a second, in place of every frame: the look reads every height cell under the
     // outline's bounds, and samples the ground and the water across it.
     private void WatchGround() {
-      // A press on the terrain leaves the pick for a new outline without the tool's unpick.
+      // A press on the terrain leaves the pick for a new outline without the tool's unpick, and
+      // what the panel said of the breakwater goes with it.
       if (this.gestures.Picked is not {} picked) {
         this.IsOutdated = false;
+        this.NothingLaid = null;
 
         return;
       }

@@ -520,6 +520,52 @@ public sealed class BreakwaterLayoutTests {
     Assert.Empty(result.Stones);
   }
 
+  [Fact]
+  public void Choose_EstimatesTheStonesTheAreaHolds_TheGuardsEstimate() {
+    var choice = BreakwaterLayout.Choose(
+      300f * 300f,
+      [BreakwaterLayoutTests.Box],
+      BreakwaterParameters.Default
+    );
+
+    Assert.Equal(61_224, (int) choice.Estimate);
+  }
+
+  // A prop listing many small stones beside one listing a few large ones, as Rock Random beside
+  // Boulder Random: the median is a small stone, and the small ones alone pass the limit.
+  [Theory]
+  // Past the limit, the small prop goes, and the large one is laid.
+  [InlineData(300f, new[] { 3, 4 }, new[] { 0, 1, 2 })]
+  // Under it, the size tolerance alone chooses.
+  [InlineData(30f, new[] { 0, 1, 2 }, new int[0])]
+  // Where the large prop alone passes it too, every prop stays, and none is laid.
+  [InlineData(3000f, new[] { 0, 1, 2 }, new int[0])]
+  public void Choose_PastTheLimit_LeavesOutTheSmallestPropFirst(
+    float side,
+    int[] kept,
+    int[] overLimit
+  ) {
+    // Three times the box each way.
+    var big = new StoneShape(
+      [
+        .. from x in new[] { -3f, 3f }
+        from y in new[] { 0f, 1f }
+        from z in new[] { -2.1f, 2.1f }
+        select new float3(x, y, z)
+      ]
+    );
+
+    var choice = BreakwaterLayout.Choose(
+      side * side,
+      [BreakwaterLayoutTests.Box, BreakwaterLayoutTests.Box, BreakwaterLayoutTests.Box, big, big],
+      BreakwaterParameters.Default,
+      [0, 0, 0, 1, 1]
+    );
+
+    Assert.Equal(kept, choice.Kept);
+    Assert.Equal(overLimit, choice.OverLimit);
+  }
+
   /// <summary>
   /// The cosine of the angle between a box's long side and a direction, seen from above.
   /// </summary>

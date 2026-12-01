@@ -101,6 +101,7 @@ namespace BreakwaterTool.Breakwaters {
         $"{layout.RowSpacing:F2} across, toe edges " +
         $"[{string.Join("", layout.ToeEdges.Select(static edge => edge ? '1' : '0'))}], " +
         $"left out by size [{string.Join(", ", layout.LeftOut)}], " +
+        $"for the limit [{string.Join(", ", layout.OverLimit)}], " +
         $"unprotectable [{unprotectable}], {system.pending.Count} waiting, " +
         $"last failure: {system.LastFailure}";
     }

@@ -154,7 +154,9 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
       }
     );
 
-  protected override Task OnPrepare() {
+  protected override async Task OnPrepare() {
+    await base.OnPrepare();
+
     this.userLastSave = GameManager.instance.settings.userState.lastSaveGameMetadata;
 
     // Every editor-option test rests on setting the option: one that cannot be set fails here, by
@@ -162,8 +164,6 @@ internal sealed class ProvingGroundScenario : ProvingGroundTestScenario {
     this.SetEditorOption(false);
 
     ProvingGroundScenario.DeleteSaves();
-
-    return Task.CompletedTask;
   }
 
   protected override async Task OnCleanup() {

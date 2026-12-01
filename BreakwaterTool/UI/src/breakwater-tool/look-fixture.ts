@@ -154,7 +154,7 @@ export function stoneOf(index: number, changes: Partial<Stone> = {}): Stone {
     fallback: `Media/fallback/${index}.svg`,
     stones: 1,
     laid: 1,
-    isUnprotectable: false,
+    leftOut: null,
     ...changes
   };
 }

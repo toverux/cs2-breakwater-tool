@@ -116,6 +116,12 @@ namespace BreakwaterTool.Breakwaters {
     internal LocalizedString? Refusal { get; private set; }
 
     /// <summary>
+    /// Why the picked breakwater holds no stone, while a look or an outline it was given passes the
+    /// layout's guard; null otherwise.
+    /// </summary>
+    internal LocalizedString? NothingLaid { get; private set; }
+
+    /// <summary>
     /// The ground under the breakwater picked, as it is this frame: the player is told to shape a
     /// mound first where it is level or under water.
     /// </summary>
@@ -166,11 +172,9 @@ namespace BreakwaterTool.Breakwaters {
         return;
       }
 
-      if (this.EditPicked(picked, new BreakwaterChange()) is null) {
+      // The edit plays the fail sound itself.
+      if (this.EditPicked(picked, new BreakwaterChange()) is null && this.NothingLaid is null) {
         this.PlaySound(static sounds => sounds.m_PolygonToolFinishAreaSound);
-      }
-      else {
-        this.PlaySound(static sounds => sounds.m_PlaceBuildingFailSound);
       }
     }
 
@@ -192,6 +196,7 @@ namespace BreakwaterTool.Breakwaters {
       // Put back as picked, the breakwater has nothing left to revert until its next edit.
       if (why is null) {
         this.snapshot = null;
+        this.NothingLaid = this.ReadNothingLaid(snapshot.Record);
       }
 
       this.PlaySound(static sounds => sounds.m_PolygonToolRemovePointSound);
@@ -236,21 +241,22 @@ namespace BreakwaterTool.Breakwaters {
     }
 
     /// <summary>
-    /// The tool's item in the Landscaping menu while the menu entered the tool, which keeps it
-    /// selected there; null otherwise, as the toolbar opens the menu of the prefab a tool returns.
+    /// The prop whose category the asset menu shows while the player browses it, else the tool's
+    /// item in the Landscaping menu while the menu entered the tool, which keeps it selected there;
+    /// null otherwise, as the toolbar opens the menu of the prefab a tool returns.
     /// </summary>
     public override PrefabBase? GetPrefab() =>
-      this.offered ?? (this.isEnteredFromMenu ? this.Prefab : null);
+      this.shown ?? (this.isEnteredFromMenu ? this.Prefab : null);
 
     public override bool TrySetPrefab(PrefabBase prefab) {
       if (prefab is BreakwaterToolPrefab) {
         this.isEnteredFromMenu = true;
-        this.offered = null;
+        this.shown = null;
 
         return true;
       }
 
-      return this.IsActive && this.CanChooseStones && this.TakeOffer(prefab);
+      return this.IsActive && this.TakeShown(prefab);
     }
 
     public override void InitializeRaycast() {
@@ -282,7 +288,7 @@ namespace BreakwaterTool.Breakwaters {
       // An outline not closed is no breakwater, and a vertex held is let go where it was.
       this.Unpick();
       this.isEnteredFromMenu = false;
-      this.offered = null;
+      this.shown = null;
       this.SaveLook();
 
       base.OnStopRunning();
@@ -484,6 +490,7 @@ namespace BreakwaterTool.Breakwaters {
       }
 
       this.snapshot = null;
+      this.NothingLaid = this.ReadNothingLaid(record);
       this.ShowLook(state.Look);
       this.isOutdatedDue = true;
 
@@ -495,6 +502,7 @@ namespace BreakwaterTool.Breakwaters {
       this.gestures.Reset();
       this.snapshot = null;
       this.Refusal = null;
+      this.NothingLaid = null;
       this.IsOutdated = false;
       this.LookRevision++;
       this.LeaveUnknownLook();
@@ -529,16 +537,31 @@ namespace BreakwaterTool.Breakwaters {
       change = this.TakeWaiting(record, change);
 
       var before = this.snapshot ?? this.breakwaters.Snapshot(record);
+      var answered = (this.Refusal, this.NothingLaid);
       var watch = Stopwatch.StartNew();
-      var why = this.breakwaters.Edit(record, change);
+      var why = this.breakwaters.Edit(record, change, isKeptPastTheLimit: true);
       var cost = watch.Elapsed.TotalMilliseconds;
 
       this.Settle(why, record);
 
-      // A refused edit lays nothing, so its time says nothing of the layout's.
       if (why is null) {
-        this.layoutCosts[record] = cost;
+        this.NothingLaid = this.breakwaters.LastLayout is { Verdict: LayoutVerdict.OverGuard }
+          ? BreakwaterToolSystem.ExplainOverGuard()
+          : (LocalizedString?) null;
+
         this.snapshot = before;
+
+        // An edit that lays nothing says nothing of the layout's time.
+        if (this.NothingLaid is null) {
+          this.layoutCosts[record] = cost;
+        }
+      }
+
+      // A slider dragged past what the breakwater can lay gets the same answer at each value it
+      // sends: only an answer the panel does not show yet plays the sound.
+      if ((this.Refusal ?? this.NothingLaid) is not null &&
+        !(this.Refusal, this.NothingLaid).Equals(answered)) {
+        this.PlaySound(static sounds => sounds.m_PlaceBuildingFailSound);
       }
 
       return why;
@@ -560,6 +583,24 @@ namespace BreakwaterTool.Breakwaters {
 
       this.isOutdatedDue = true;
     }
+
+    /// <summary>
+    /// What the panel says of a breakwater an edit kept with no stone.
+    /// </summary>
+    private static LocalizedString ExplainOverGuard() =>
+      LocalizedString.Id(
+        "BreakwaterTool.Tool.OVER_LIMIT",
+        ("LIMIT", new LocalizedNumber<int>(BreakwaterLayout.Guard))
+      );
+
+    /// <summary>
+    /// What the panel says of a breakwater picked or put back, read from its look and outline.
+    /// </summary>
+    private LocalizedString? ReadNothingLaid(Entity record) =>
+      // A bare null would convert to an empty LocalizedString, as in Settle.
+      this.breakwaters.IsEmptyPastTheLimit(record)
+        ? BreakwaterToolSystem.ExplainOverGuard()
+        : (LocalizedString?) null;
 
     /// <summary>
     /// Why an operation laid nothing, in the player's words: the layout's verdicts have their own,

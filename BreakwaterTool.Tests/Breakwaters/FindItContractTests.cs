@@ -9,8 +9,9 @@ namespace BreakwaterTool.Tests.Breakwaters;
 
 /// <summary>
 /// Find It's multi-select contract, which Find It looks up on the active tool by reflection, by
-/// these names and signatures: a rename or a changed signature leaves Ctrl-click in Find It
-/// switching to the prefab's own tool, with nothing failing anywhere.
+/// these names and signatures: a rename or a changed signature leaves a click in Find It switching
+/// to the prefab's own tool, or its highlight out of step with the stones, with nothing failing
+/// anywhere.
 /// The names are written out, as Find It holds them, so that a rename here fails the test.
 /// </summary>
 public sealed class FindItContractTests {
@@ -32,5 +33,16 @@ public sealed class FindItContractTests {
     Assert.NotNull(deselect);
     Assert.NotNull(selected);
     Assert.True(typeof(IEnumerable<PrefabBase>).IsAssignableFrom(selected.ReturnType));
+  }
+
+  [Fact]
+  public void BreakwaterToolSystem_RaisesTheEventFindItMirrorsItsStonesBy() {
+    var changed = typeof(BreakwaterToolSystem).GetEvent(
+      "SelectedPrefabsChanged",
+      FindItContractTests.Flags
+    );
+
+    Assert.NotNull(changed);
+    Assert.Equal(typeof(Action), changed.EventHandlerType);
   }
 }

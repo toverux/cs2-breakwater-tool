@@ -1,0 +1,44 @@
+@use "../common";
+@use "../vanilla-vars" as vanilla;
+
+// The tool options panel's own look, read from the game's stylesheet, in longhands: a shorthand
+// holding a custom property is dropped whole.
+.pickerHint {
+  @include common.stable-class;
+
+  // Out of the tool options panel's flow, and so off its background: the panel is the box's direct
+  // parent and the one its offsets and width resolve against. In a game the panel stands at the
+  // bottom of the screen, and the box above it. Gameface takes `bottom: 100%` as the panel's
+  // content height, short of its padding, and ignores a margin there, so the box is anchored to the
+  // panel's top and moved up by its own height.
+  position: absolute;
+  top: -6rem;
+  left: 0;
+  width: 100%;
+  transform: translateY(-100%);
+  padding: 8rem 10rem;
+  background-image: linear-gradient(vanilla.$panel-gradient-start, vanilla.$panel-gradient-end);
+  backdrop-filter: vanilla.$panel-blur;
+  border-top-left-radius: vanilla.$panel-radius;
+  border-top-right-radius: vanilla.$panel-radius;
+  border-bottom-left-radius: vanilla.$panel-radius;
+  border-bottom-right-radius: vanilla.$panel-radius;
+  color: vanilla.$text-color;
+  font-size: vanilla.$font-size-s;
+
+  // Clicks pass through to the city under it.
+  pointer-events: none;
+
+  // The editor docks the panel under its title bar at the top of the screen: the box goes under the
+  // panel, in the flat colour of the editor panel's footer that holds it.
+  &--editor {
+    @include common.stable-class;
+
+    top: auto;
+    bottom: -6rem;
+    transform: translateY(100%);
+    background-image: none;
+    background-color: vanilla.$editor-footer-color;
+    backdrop-filter: none;
+  }
+}

@@ -69,8 +69,15 @@ internal sealed class LookWriter : IWriter<LookView> {
       writer.Write(stone.Stones);
       writer.PropertyName("laid");
       writer.Write(stone.Laid);
-      writer.PropertyName("isUnprotectable");
-      writer.Write(stone.IsUnprotectable);
+      // Written at every stone, null included, so the frontend keeps one shape for a stone.
+      writer.PropertyName("leftOut");
+
+      if (stone.LeftOut is StoneLeftOut.None) {
+        writer.WriteNull();
+      }
+      else {
+        writer.Write(stone.LeftOut.ToString().ToLowerInvariant());
+      }
       writer.TypeEnd();
     }
 

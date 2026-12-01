@@ -25,6 +25,15 @@
     color: vanilla.$warning-color;
   }
 
+  &-none {
+    @include common.stable-class;
+
+    align-self: center;
+    margin-right: 10rem;
+    color: vanilla.$text-color;
+    font-size: vanilla.$font-size-s;
+  }
+
   &-hint {
     @include common.stable-class;
 

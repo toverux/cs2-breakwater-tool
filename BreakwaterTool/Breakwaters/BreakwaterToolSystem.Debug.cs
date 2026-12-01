@@ -47,7 +47,7 @@ namespace BreakwaterTool.Breakwaters {
       return $"active {tool.IsActive}, {gestures.Mode}, points [{points}], held {gestures.Held}, " +
         $"picked {tool.Picked}, can revert {tool.CanRevert}, hint {tool.Hint}, " +
         $"refusal {(tool.Refusal is {} refusal ? refusal.id ?? "(no id)" : "none")}, " +
-        $"ground {tool.Ground}, offer expected {tool.isOfferExpected}, " +
+        $"ground {tool.Ground}, shown {tool.shown?.name ?? "none"}, " +
         $"pointer {tool.pointer.At?.ToString() ?? "none"} under {tool.pointer.Under}";
     }
 
@@ -126,13 +126,11 @@ namespace BreakwaterTool.Breakwaters {
     internal static void DebugClearVegetation() =>
       BreakwaterToolSystem.Instance.ClearPickedVegetation();
 
-    internal static bool DebugAddStone(Entity prefab) =>
-      BreakwaterToolSystem.Instance.AddStone(prefab);
+    internal static void DebugToggleStone(Entity prefab) =>
+      BreakwaterToolSystem.Instance.ToggleStone(prefab);
 
     internal static void DebugRemoveStone(Entity prefab) =>
       BreakwaterToolSystem.Instance.RemoveStone(prefab);
-
-    internal static void DebugExpectOffer() => BreakwaterToolSystem.Instance.ExpectOffer();
 
     /// <summary>
     /// What each part of the tool's update costs, in milliseconds a call, over a number of calls

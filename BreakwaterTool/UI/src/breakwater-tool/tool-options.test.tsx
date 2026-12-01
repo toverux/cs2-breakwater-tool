@@ -76,10 +76,11 @@ function setState({
   setBinding(GROUP, 'canRevert', canRevert);
   setBinding(GROUP, 'editorOptionOff', editorOptionOff);
   setBinding(GROUP, 'isOutdated', isOutdated);
+  setBinding(GROUP, 'refusal', null);
+  setBinding(GROUP, 'nothingLaid', null);
   setBinding(GROUP, 'look', look);
   setBinding(GROUP, 'styles', [ROCK_ARMOUR, CUSTOM]);
-  setBinding(GROUP, 'stoneCategory', { index: 365, version: 1 });
-  setBinding(GROUP, 'stonesHint', '');
+  setBinding(GROUP, 'hasFindIt', false);
   setBinding('toolbar', 'selectedAssetCategory', { index: 0, version: 0 });
 }
 
@@ -288,6 +289,38 @@ describe(`the tool's options`, () => {
       { event: `${GROUP}.reshuffle`, args: [] },
       { event: `${GROUP}.clearVegetation`, args: [] }
     ]);
+  });
+
+  // The game draws the tool's own tooltip only over the city, never over a panel, where a change
+  // made in the panel, the asset menu or Find It leaves the cursor.
+  it(`say why the tool refused a change, or laid none, with the values the reason holds`, () => {
+    setTranslations({ 'BreakwaterTool.Tool.OVER_LIMIT': 'More stones than the limit of {LIMIT}' });
+
+    const said: boolean[] = [];
+
+    for (const binding of ['refusal', 'nothingLaid']) {
+      setState({ isPicked: true, canRevert: false });
+
+      // As the game writes a LocalizedString, its type named in each element.
+      setBinding(GROUP, binding, {
+        __Type: 'Game.UI.Localization.LocalizedString',
+        id: 'BreakwaterTool.Tool.OVER_LIMIT',
+        value: null,
+        args: {
+          LIMIT: { __Type: 'Game.UI.Localization.LocalizedNumber', value: 400, signed: false }
+        }
+      });
+
+      render(<ToolOptions />);
+      said.push(screen.queryByText(`More stones than the limit of 400`) != null);
+
+      act(() => setBinding(GROUP, binding, null));
+      said.push(screen.queryByText(`More stones than the limit of 400`) != null);
+
+      cleanup();
+    }
+
+    expect(said).toEqual([true, false, true, false]);
   });
 
   it(`say that the terrain changed under the picked breakwater, Fit left as any button`, () => {

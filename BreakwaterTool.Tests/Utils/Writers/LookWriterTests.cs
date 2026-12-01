@@ -16,7 +16,7 @@ public sealed class LookWriterTests {
     "Boulder",
     8,
     7,
-    false
+    StoneLeftOut.None
   );
 
   [Fact]
@@ -54,7 +54,7 @@ public sealed class LookWriterTests {
           LookWriterTests.Stone,
           LookWriterTests.Stone with {
             Laid = 0,
-            IsUnprotectable = true
+            LeftOut = StoneLeftOut.Unprotectable
           }
         ],
         ["thumbnail://one", ""],
@@ -89,7 +89,7 @@ public sealed class LookWriterTests {
     Assert.Equal("id,value", writer.Shapes["BreakwaterTool.ControlValue"].Single());
 
     Assert.Equal(
-      "prefab,name,thumbnail,fallback,stones,laid,isUnprotectable",
+      "prefab,name,thumbnail,fallback,stones,laid,leftOut",
       writer.Shapes["BreakwaterTool.Stone"].Single()
     );
   }

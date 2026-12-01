@@ -2,6 +2,7 @@ import type { ModRegistrar } from 'cs2/modding';
 import type { ComponentType, ReactElement } from 'react';
 import * as bindings from '../utils/bindings';
 import { MOUSE_TOOL_OPTIONS_MODULE } from '../vanilla-modules/game-ui/game/components/tool-options/mouse-tool-options/mouse-tool-options';
+import { PickerHint } from './picker-hint';
 import { ToolButton } from './tool-button';
 import { ToolOptions } from './tool-options';
 
@@ -33,6 +34,7 @@ function withToolOptions(MouseToolOptions: ComponentType): () => ReactElement {
 
     return (
       <>
+        <PickerHint />
         {isActive && <ToolOptions />}
         <MouseToolOptions />
       </>

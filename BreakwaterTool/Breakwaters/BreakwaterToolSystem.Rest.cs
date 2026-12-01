@@ -106,7 +106,11 @@ namespace BreakwaterTool.Breakwaters {
       }
 
       this.waiting = null;
-      this.breakwaters.Edit(waiting.Record, new BreakwaterChange(Look: waiting.Look));
+      this.breakwaters.Edit(
+        waiting.Record,
+        new BreakwaterChange(Look: waiting.Look),
+        isKeptPastTheLimit: true
+      );
     }
 
     /// <summary>

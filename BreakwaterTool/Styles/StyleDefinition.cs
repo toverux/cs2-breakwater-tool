@@ -115,21 +115,24 @@ internal sealed class StyleDefinition {
     this.Stones is {} names ? catalog.Resolve(names) : look.StonePrefabs;
 
   /// <summary>
-  /// The stones a look lays, each once: those its prefabs list.
+  /// The stones a look lays, each once: those its prefabs list, each with the index of the first
+  /// prefab that lists it.
   /// </summary>
-  internal List<Entity> StonesOf(BreakwaterLook look, IStoneCatalog catalog) =>
-    catalog.Expand(this.PrefabsOf(look, catalog));
+  internal List<(Entity Stone, int Prop)> StonesOf(BreakwaterLook look, IStoneCatalog catalog) =>
+    catalog.ExpandByProp(this.PrefabsOf(look, catalog));
 
   /// <summary>
   /// Lays a look's stones over a polygon, through the row placement.
   /// </summary>
   /// <param name="shapes">The shapes of <see cref="StonesOf"/>, in its order.</param>
+  /// <param name="props">The props of <see cref="StonesOf"/>, in its order.</param>
   internal LayoutResult Lay(
     IReadOnlyList<float2> polygon,
     BreakwaterLook look,
     IReadOnlyList<StoneShape> shapes,
     ILayoutHost host,
-    IReadOnlyList<bool>? toeEdges = null
+    IReadOnlyList<bool>? toeEdges = null,
+    IReadOnlyList<int>? props = null
   ) =>
-    BreakwaterLayout.Lay(polygon, shapes, this.Parameters(look), host, toeEdges);
+    BreakwaterLayout.Lay(polygon, shapes, this.Parameters(look), host, toeEdges, props);
 }

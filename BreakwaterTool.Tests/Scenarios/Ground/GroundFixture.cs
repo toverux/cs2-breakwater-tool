@@ -65,7 +65,10 @@ internal static class GroundFixture {
     var style = BreakwaterStyles.Find(look.Style)!;
 
     return (
-      [.. style.StonesOf(look, FixtureStones.Catalog).Select(FixtureStones.Catalog.Shape)],
+      [
+        .. style.StonesOf(look, FixtureStones.Catalog)
+          .Select(static stone => FixtureStones.Catalog.Shape(stone.Stone))
+      ],
       style.Parameters(look)
     );
   }

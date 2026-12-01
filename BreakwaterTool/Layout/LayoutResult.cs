@@ -66,6 +66,12 @@ internal sealed class LayoutResult {
   /// </summary>
   internal IReadOnlyList<int> LeftOut { get; init; } = [];
 
+  /// <summary>
+  /// The indices of the shapes left out with their prop to keep under
+  /// <see cref="BreakwaterLayout.Guard"/>.
+  /// </summary>
+  internal IReadOnlyList<int> OverLimit { get; init; } = [];
+
   internal int Rows { get; init; }
 
   /// <summary>

@@ -116,10 +116,15 @@ namespace BreakwaterTool.Breakwaters {
     /// <summary>
     /// Lays a breakwater again with what changed, null keeping what it has; with nothing changed,
     /// it fits the breakwater to the terrain as it now is.
-    /// An edit that lays nothing changes nothing.
+    /// An edit refused changes nothing.
     /// </summary>
-    /// <returns>Why nothing is laid, or null when the stones change at the next update.</returns>
-    internal string? Edit(Entity record, BreakwaterChange change) {
+    /// <param name="isKeptPastTheLimit">
+    /// Whether an edit whose layout passes <see cref="BreakwaterLayout.Guard"/> is kept and lays no
+    /// stone, until an edit brings the breakwater under it, as the tool keeps the edits of the
+    /// breakwater it picked (ADR 0008); otherwise it is refused.
+    /// </param>
+    /// <returns>Why nothing changed, or null when the stones change at the next update.</returns>
+    internal string? Edit(Entity record, BreakwaterChange change, bool isKeptPastTheLimit = false) {
       if (this.Read(record) is not {} current) {
         return "it is not a breakwater";
       }
@@ -130,7 +135,8 @@ namespace BreakwaterTool.Breakwaters {
         Toe = change.Toe is null ? current.Toe : [.. change.Toe]
       };
 
-      if (this.Plan(ref state, out var stones) is {} why) {
+      if (this.Plan(ref state, out var stones) is {} why &&
+        !(isKeptPastTheLimit && this.LastLayout is { Verdict: LayoutVerdict.OverGuard })) {
         return why;
       }
 
@@ -181,6 +187,37 @@ namespace BreakwaterTool.Breakwaters {
           }
         )
       );
+    }
+
+    /// <summary>
+    /// Whether a breakwater holds no stone, or will once its waiting lay runs, where the layout's
+    /// estimate over its outline passes the stone limit (ADR 0008).
+    /// Estimated, as the record keeps no verdict of its last lay: one past the limit only by the
+    /// stones the layout counts, on steep ground, reads as under it.
+    /// </summary>
+    internal bool IsEmptyPastTheLimit(Entity record) {
+      if (this.Read(record) is not {} state ||
+        BreakwaterStyles.Find(state.Look.Style) is not {} style) {
+        return false;
+      }
+
+      var isEmpty = this.pending.TryGetValue(record, out var lay)
+        ? lay.Stones is { Length: 0 }
+        : this.Stones(record).Count == 0;
+
+      if (!isEmpty) {
+        return false;
+      }
+
+      var look = style.Fit(state.Look);
+
+      var stones = style.StonesOf(look, this.catalog)
+        .Where(stone => this.IsProtectable(stone.Stone))
+        .ToList();
+
+      return this.Choose(stones, style.Parameters(look), state.Polygon) is {
+        Estimate: > BreakwaterLayout.Guard
+      };
     }
 
     /// <summary>
@@ -317,37 +354,44 @@ namespace BreakwaterTool.Breakwaters {
     }
 
     /// <summary>
-    /// How each chosen prefab fares with these parameters: how many stones it lists, and how many
-    /// of them the size tolerance and the protection let through.
+    /// How each chosen prefab fares with these parameters: how many stones it lists, how many of
+    /// them are laid, and why none are.
     /// </summary>
-    internal StoneVerdict[] Judge(IReadOnlyList<Entity> choice, BreakwaterParameters parameters) {
-      var stones = this.catalog.Expand(choice);
+    /// <param name="polygon">
+    /// The outline they are laid over, whose area the stone limit judges; null judges the sizes and
+    /// the protection alone.
+    /// </param>
+    internal StoneVerdict[] Judge(
+      IReadOnlyList<Entity> choice,
+      BreakwaterParameters parameters,
+      IReadOnlyList<float2>? polygon
+    ) {
+      var stones = this.catalog.ExpandByProp(choice);
 
       var protectable = stones
-        .Where(prefab =>
-          this.protection.Unavailable is not null ||
-          this.protection.Classify(this.EntityManager, prefab) != PrefabCare.Unprotectable
-        )
+        .Where(stone => this.protection.Unavailable is not null || this.IsProtectable(stone.Stone))
         .ToList();
 
-      var laid = protectable.Count == 0
-        ? []
-        : BreakwaterLayout
-          .Kept(protectable.ConvertAll(this.catalog.Shape), parameters)
-          .Kept.Select(index => protectable[index])
-          .ToHashSet();
+      var picked = this.Choose(protectable, parameters, polygon);
+
+      var isProtectable = protectable.Select(static stone => stone.Stone).ToHashSet();
+      var laid = picked?.Kept.Select(i => protectable[i].Stone).ToHashSet() ?? [];
+      var overLimit = picked?.OverLimit.Select(i => protectable[i].Stone).ToHashSet() ?? [];
 
       return [
         .. choice.Select(prefab => {
             var own = this.catalog.Expand([prefab]);
+            var laidCount = own.Count(laid.Contains);
 
-            return new StoneVerdict(
-              prefab,
-              this.catalog.Name(prefab),
-              own.Count,
-              own.Count(laid.Contains),
-              own.Count > 0 && own.All(stone => !protectable.Contains(stone))
-            );
+            var leftOut = laidCount > 0
+              ? StoneLeftOut.None
+              : own.Count > 0 && !own.Any(isProtectable.Contains)
+                ? StoneLeftOut.Unprotectable
+                : own.Any(overLimit.Contains)
+                  ? StoneLeftOut.Limit
+                  : StoneLeftOut.Size;
+
+            return new StoneVerdict(prefab, this.catalog.Name(prefab), own.Count, laidCount, leftOut);
           }
         )
       ];
@@ -548,6 +592,30 @@ namespace BreakwaterTool.Breakwaters {
     }
 
     /// <summary>
+    /// Whether Anarchy can protect a stone, which a breakwater lays only then.
+    /// </summary>
+    private bool IsProtectable(Entity stone) =>
+      this.protection.Classify(this.EntityManager, stone) != PrefabCare.Unprotectable;
+
+    /// <summary>
+    /// The stones the layout keeps of these over an outline, as it lays them, with its estimate;
+    /// null with no stone. A null outline judges the sizes alone.
+    /// </summary>
+    private StoneChoice? Choose(
+      List<(Entity Stone, int Prop)> stones,
+      BreakwaterParameters parameters,
+      IReadOnlyList<float2>? polygon
+    ) =>
+      stones.Count == 0
+        ? null
+        : BreakwaterLayout.Choose(
+          polygon is null ? 0f : BreakwaterLayout.Area(polygon),
+          stones.ConvertAll(stone => this.catalog.Shape(stone.Stone)),
+          parameters,
+          stones.ConvertAll(static stone => stone.Prop)
+        );
+
+    /// <summary>
     /// Checks a breakwater's state and lays its stones out, without touching the city.
     /// </summary>
     /// <returns>Why nothing can be laid, or null.</returns>
@@ -576,14 +644,9 @@ namespace BreakwaterTool.Breakwaters {
 
       var chosen = style.StonesOf(state.Look, this.catalog);
 
-      var cares = chosen.ToDictionary(
-        static prefab => prefab,
-        prefab => this.protection.Classify(this.EntityManager, prefab)
-      );
+      var laid = chosen.Where(stone => this.IsProtectable(stone.Stone)).ToList();
 
-      var laid = chosen.Where(prefab => cares[prefab] != PrefabCare.Unprotectable).ToList();
-
-      this.LastUnprotectable = [.. chosen.Except(laid)];
+      this.LastUnprotectable = [.. chosen.Except(laid).Select(static stone => stone.Stone)];
 
       if (this.LastUnprotectable.Count > 0) {
         Mod.Log.Warn(
@@ -592,11 +655,12 @@ namespace BreakwaterTool.Breakwaters {
         );
       }
 
-      if (laid.Count == 0) {
+      // A choice the player emptied lays a breakwater with no stones.
+      if (laid.Count == 0 && (style.Stones is not null || state.Look.StonePrefabs.Count > 0)) {
         (this.LastRefusal, var why) = (chosen.Count, style.Stones) switch {
           (> 0, _) => (StoneRefusal.Unprotectable,
             "none of its stones can be protected by Anarchy"),
-          (_, null) => (StoneRefusal.NoStoneChosen, "no stone is chosen"),
+          (_, null) => (StoneRefusal.NoLayableStone, "none of the chosen prefabs can be laid"),
           _ => (StoneRefusal.NoStyleStone, "the game holds none of its style's stones")
         };
 
@@ -617,8 +681,18 @@ namespace BreakwaterTool.Breakwaters {
         GroundHash = host.GroundHashOf(state.Polygon)
       };
 
-      var shapes = laid.Select(this.catalog.Shape).ToList();
-      var layout = style.Lay(state.Polygon, state.Look, shapes, host, state.Toe);
+      if (laid.Count == 0) {
+        return null;
+      }
+
+      var layout = style.Lay(
+        state.Polygon,
+        state.Look,
+        laid.ConvertAll(stone => this.catalog.Shape(stone.Stone)),
+        host,
+        state.Toe,
+        laid.ConvertAll(static stone => stone.Prop)
+      );
 
       this.LastLayout = layout;
 
@@ -630,7 +704,7 @@ namespace BreakwaterTool.Breakwaters {
 
       stones = [
         .. layout.Stones.Select((stone, index) => new StoneState(
-            laid[stone.Shape],
+            laid[stone.Shape].Stone,
             new Transform(stone.Position, stone.Rotation),
             BreakwaterSystem.Seed(seed, index)
           )
@@ -825,14 +899,36 @@ namespace BreakwaterTool.Breakwaters {
   /// How a chosen prefab fares: the stones it lists, itself when it is one, and how many of them
   /// are laid.
   /// </summary>
-  /// <param name="IsUnprotectable">Whether Anarchy can protect none of its stones.</param>
+  /// <param name="LeftOut">Why none of its stones are laid.</param>
   internal readonly record struct StoneVerdict(
     Entity Prefab,
     string Name,
     int Stones,
     int Laid,
-    bool IsUnprotectable
+    StoneLeftOut LeftOut
   );
+
+  /// <summary>
+  /// Why none of a chosen prefab's stones are laid.
+  /// </summary>
+  internal enum StoneLeftOut {
+    None,
+
+    /// <summary>
+    /// Their size differs too much from the others'.
+    /// </summary>
+    Size,
+
+    /// <summary>
+    /// With them, the breakwater would pass the stone limit, where the larger stones alone do not.
+    /// </summary>
+    Limit,
+
+    /// <summary>
+    /// Anarchy can protect none of them.
+    /// </summary>
+    Unprotectable
+  }
 
   /// <summary>
   /// Why a look's stones let nothing be laid.
@@ -841,9 +937,11 @@ namespace BreakwaterTool.Breakwaters {
     None,
 
     /// <summary>
-    /// The choice of a style that lays its look's stones holds none.
+    /// The choice of a style that lays its look's stones holds prefabs, none of which can be laid:
+    /// the API takes any prefab where the tool takes stones alone, and a save keeps a prefab the
+    /// game no longer holds.
     /// </summary>
-    NoStoneChosen,
+    NoLayableStone,
 
     /// <summary>
     /// The game holds none of the stones the style names.

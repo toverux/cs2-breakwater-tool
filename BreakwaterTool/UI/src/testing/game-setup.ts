@@ -56,6 +56,9 @@ const handlers = new Map<string, Set<Handler>>();
 
 const recordedTriggers: RecordedTrigger[] = [];
 
+// Every value binding the UI subscribed to, by its `group.name`.
+const subscribedBindings = new Set<string>();
+
 // Localization id -> string, consulted by `translate` before its echo-the-id default.
 const translations = new Map<string, string>();
 
@@ -130,7 +133,15 @@ export function getTriggers(): readonly RecordedTrigger[] {
 }
 
 /**
- * Clears all configured bindings, translations, and recorded triggers.
+ * Returns the value bindings subscribed to since the last {@link resetBindings} call, by their
+ * `group.name`.
+ */
+export function getSubscribedBindings(): ReadonlySet<string> {
+  return subscribedBindings;
+}
+
+/**
+ * Clears all configured bindings, translations, recorded triggers and subscriptions.
  * Call in an `afterEach` with `cleanup`.
  */
 export function resetBindings(): void {
@@ -138,6 +149,7 @@ export function resetBindings(): void {
   mapBindings.clear();
   translations.clear();
   recordedTriggers.length = 0;
+  subscribedBindings.clear();
 }
 
 /**
@@ -329,6 +341,8 @@ function removeHandler(name: string, handler: Handler): void {
 function triggerEvent(name: string, ...args: readonly unknown[]): void {
   if (name.endsWith('.subscribe')) {
     const base = name.slice(0, -'.subscribe'.length);
+
+    subscribedBindings.add(base);
 
     // When unconfigured, a game binding answers with its fixed value and any other keeps its
     // `bindValue` default. Only a default-less binding throws, which is the intended "you forgot to

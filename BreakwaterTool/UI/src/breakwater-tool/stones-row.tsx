@@ -8,23 +8,33 @@ import { OptionButton } from './option-button';
 import { Row } from './row';
 import * as styles from './stones-row.module.scss';
 
+// The locale key of each reason a stone is not laid.
+const LEFT_OUT_KEYS = {
+  size: 'STONE_LEFT_OUT',
+  limit: 'STONE_OVER_LIMIT',
+  unprotectable: 'STONE_UNPROTECTABLE'
+} as const satisfies Record<NonNullable<bindings.Stone['leftOut']>, string>;
+
 export interface StonesRowProps {
   readonly stones: readonly bindings.Stone[];
 }
 
 /**
  * The chosen stones as thumbnails in one group of buttons, each removed by a click, a stone that
- * is not laid dimmed with the reason in its tooltip; then the tile that opens the asset menu's
- * stones, or in the editor, which has no asset menu, how stones are added there.
+ * is not laid dimmed with the reason in its tooltip, or a line saying there is none; then the tile
+ * that opens the asset menu's stones, or in the editor, which has no asset menu, how stones are
+ * added there.
  */
 export function StonesRow({ stones }: Readonly<StonesRowProps>): ReactElement {
   const translate = useTranslate();
 
-  const category = bindings.useStoneCategory();
+  const shown = bindings.useStoneToShow();
 
-  const isCategoryShown = bindings.useIsCategoryShown(category);
+  const isCategoryShown = bindings.useIsCategoryShown(shown?.category);
 
-  const hint = bindings.useStonesHint();
+  const isEditor = bindings.useIsEditor();
+
+  const hasFindIt = bindings.useHasFindIt();
 
   // The thumbnails that failed to load: the game draws none of the smallest props.
   const [failed, setFailed] = useState<readonly string[]>([]);
@@ -39,6 +49,12 @@ export function StonesRow({ stones }: Readonly<StonesRowProps>): ReactElement {
         title={translate('BreakwaterTool.Tool.STONES')}
         description={translate('BreakwaterTool.Tool.ROW_DESCRIPTION[Stones]')}>
         <AutoNavigationScope>
+          {stones.length == 0 && (
+            <div className={styles.stonesRowNone}>
+              {translate('BreakwaterTool.Tool.STONES_NONE')}
+            </div>
+          )}
+
           {stones.map(stone => (
             <StoneTile
               key={`${stone.prefab.index}:${stone.prefab.version}`}
@@ -47,7 +63,7 @@ export function StonesRow({ stones }: Readonly<StonesRowProps>): ReactElement {
             />
           ))}
 
-          {category && (
+          {shown && (
             <OptionButton
               className={styles.stonesRowAdd}
               focusKey='stone-add'
@@ -60,9 +76,7 @@ export function StonesRow({ stones }: Readonly<StonesRowProps>): ReactElement {
                 />
               }
               onSelect={() => {
-                if (!isCategoryShown) {
-                  bindings.openStoneCategory(category);
-                }
+                bindings.showStone(shown.stone);
               }}
             />
           )}
@@ -85,12 +99,30 @@ export function StonesRow({ stones }: Readonly<StonesRowProps>): ReactElement {
           ))}
       </div>
 
-      {hint && (
+      {isEditor && hasFindIt && <FindItLine />}
+
+      {isEditor && !hasFindIt && (
         <div className={styles.stonesRowHint}>
-          {translate(`BreakwaterTool.Tool.STONES_HINT[${hint}]`)}
+          {translate('BreakwaterTool.Tool.STONES_HINT[NoFindIt]')}
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * How Find It adds stones in the editor, which has no asset menu; hidden while Find It's panel is
+ * on screen, where the box of `PickerHint` says it.
+ */
+function FindItLine(): ReactElement | null {
+  const translate = useTranslate();
+
+  const isFindItOnScreen = bindings.useIsFindItOnScreen();
+
+  return isFindItOnScreen ? null : (
+    <div className={styles.stonesRowHint}>
+      {translate('BreakwaterTool.Tool.STONES_HINT[FindIt]')}
+    </div>
   );
 }
 
@@ -107,11 +139,14 @@ function StoneTile({ stone, hasFailed }: Readonly<StoneTileProps>): ReactElement
     bindings.removeStone(stone.prefab);
   }, [stone.prefab]);
 
-  const status = describe(stone);
+  // A breakwater past the stone limit lays none of them, those the size tolerance keeps included.
+  const isNothingLaid = bindings.useNothingLaid() != null;
+
+  const status = describe(stone, isNothingLaid);
 
   return (
     <OptionButton
-      className={stone.laid == 0 ? styles.stonesRowLeftOut : styles.stonesRowLaid}
+      className={stone.laid == 0 || isNothingLaid ? styles.stonesRowLeftOut : styles.stonesRowLaid}
       focusKey={`stone-${stone.prefab.index}`}
       src={hasFailed || !stone.thumbnail ? stone.fallback : stone.thumbnail}
       tooltip={
@@ -136,15 +171,16 @@ function StoneTile({ stone, hasFailed }: Readonly<StoneTileProps>): ReactElement
 }
 
 /**
- * The locale key of what the tooltip says of a stone that is not laid whole, or undefined.
+ * The locale key of what the tooltip says of a stone that is not laid whole, or undefined: a reason
+ * of the stone's own first, which still holds once the breakwater lays stones again.
  */
-function describe(stone: bindings.Stone): string | undefined {
-  if (stone.isUnprotectable) {
-    return 'STONE_UNPROTECTABLE';
+function describe(stone: bindings.Stone, isNothingLaid: boolean): string | undefined {
+  if (stone.leftOut) {
+    return LEFT_OUT_KEYS[stone.leftOut];
   }
 
-  if (stone.laid == 0) {
-    return 'STONE_LEFT_OUT';
+  if (isNothingLaid) {
+    return 'STONE_NOTHING_LAID';
   }
 
   return stone.laid < stone.stones ? 'STONE_PARTLY' : undefined;
