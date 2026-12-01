@@ -5,6 +5,7 @@ using BreakwaterTool.Gestures;
 using BreakwaterTool.Scenarios.Ground;
 using BreakwaterTool.Systems;
 using Colossal.TestFramework;
+using Game.Input;
 using Game.Prefabs;
 using Game.Rendering;
 using Game.SceneFlow;
@@ -30,6 +31,12 @@ internal sealed class ToolScenario : ModTestScenario {
   /// tenth of a metre at the camera's distance.
   /// </summary>
   private const float Tolerance = 0.5f;
+
+  /// <summary>
+  /// How many times <see cref="MoveTo"/> sends its move for the game to read the pointer over the
+  /// world, three frames apart.
+  /// </summary>
+  private const int MostMoves = 20;
 
   // The square drawn, its corners from the site's middle.
   private static readonly float2[] Square = [
@@ -328,6 +335,9 @@ internal sealed class ToolScenario : ModTestScenario {
   /// <summary>
   /// Moves the pointer over a point of the site, given from its middle, and waits for the tool to
   /// read it: the tool reads the raycast of the frame before.
+  /// The game drops the tool's presses while it reads the pointer over its UI, which it reads again
+  /// only at a mouse event, so the move goes again until the game reads the world: after a load,
+  /// the loading screen fades out over the site and takes the pointer for a while.
   /// </summary>
   private async Task MoveTo(float2 at) {
     var ground = this.middle + at;
@@ -336,9 +346,20 @@ internal sealed class ToolScenario : ModTestScenario {
       throw new TestScenarioException($"The point {at} of the site is behind the camera.");
     }
 
-    this.input!.MovePointer(screen);
+    for (var moves = 1; moves <= ToolScenario.MostMoves; moves++) {
+      this.input!.MovePointer(screen);
 
-    await this.WaitFrames(3);
+      await this.WaitFrames(3);
+
+      if (InputManager.instance.controlOverWorld) {
+        return;
+      }
+    }
+
+    throw new TestScenarioException(
+      $"The game reads the pointer over its UI, not the site, at {at}, after " +
+      $"{ToolScenario.MostMoves} moves."
+    );
   }
 
   /// <summary>

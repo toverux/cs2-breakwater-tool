@@ -14,6 +14,7 @@ tags: [scenarios, input-system, mouse, event-merging, flake]
 `NativeInput` queues mouse states and drops every mouse event it did not queue.
 When a real mouse state lands in the same input update as a queued one, from a hand on the machine or a window focus change, the scripted move can be lost, and the click after it lands at the previous point.
 The race stays open.
+A press lost, or landing metres off, right after a city load has other causes: `first-click-after-a-load-lost.md`.
 
 ## What didn't work
 

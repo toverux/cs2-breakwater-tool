@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using BreakwaterTool.Breakwaters;
 using BreakwaterTool.Reflection;
 using Colossal;
 using Colossal.Reflection;
@@ -54,6 +55,18 @@ internal abstract class ModTestScenario : TestScenario {
   private const int MostLoadEndFrames = 60;
 
   /// <summary>
+  /// The most frames <see cref="ReadWaterSurface"/> waits for the water to compute its new map's
+  /// highest surface: the first water steps start some thirty frames after the terrain is ready.
+  /// </summary>
+  private const int MostNewMapFrames = 600;
+
+  /// <summary>
+  /// The most frames <see cref="ReadWaterSurface"/> waits for a readback of the highest surface to
+  /// land.
+  /// </summary>
+  private const int MostReadbackFrames = 60;
+
+  /// <summary>
   /// How far off the frame's vertical middle line an aimed point may show, as a share of the
   /// frame's width, and how much nearer than its zoom the camera may stand, as a share of the zoom.
   /// The game lifts the camera straight up off the ground or water, which moves the point down the
@@ -72,6 +85,9 @@ internal abstract class ModTestScenario : TestScenario {
 
   // Shown from the first test on, not from the constructor, which may run without a run.
   private ProgressOverlay? overlay;
+
+  // The player's look, put back at the end: a scenario starts from none.
+  private string userLook = "";
 
   // The test running, from 1, moved on by ResetChecks.
   private int testIndex;
@@ -101,11 +117,31 @@ internal abstract class ModTestScenario : TestScenario {
   protected int FailedChecks { get; private set; }
 
   /// <summary>
-  /// Returns to the main menu after a scenario that loaded a city or a map, for the next scenario
-  /// to start from; the run's last scenario leaves its scene, to look at once the run ends.
+  /// Sets the player's look aside, so that the tool takes the default style as it comes: a look
+  /// kept from play, Custom with no stone for one, would change what a scenario lays.
+  /// The look the tool loaded goes too, which a tool left active would save back as the scenario's
+  /// first load stops it.
+  /// </summary>
+  protected override Task OnPrepare() {
+    this.userLook = Mod.Settings.LastLook;
+    Mod.Settings.LastLook = "";
+    BreakwaterToolSystem.DebugForgetLook();
+
+    return Task.CompletedTask;
+  }
+
+  /// <summary>
+  /// Puts the player's look back, then returns to the main menu after a scenario that loaded a city
+  /// or a map, for the next scenario to start from; the run's last scenario leaves its scene, to
+  /// look at once the run ends.
   /// </summary>
   protected override async Task OnCleanup() {
     this.overlay?.End();
+
+    // Forgotten first, so that leaving the tool on the way out keeps none of the scenario's look.
+    BreakwaterToolSystem.DebugForgetLook();
+    Mod.Settings.LastLook = this.userLook;
+    Mod.Settings.ApplyAndSave();
 
     if (GameManager.instance.gameMode.IsGameOrEditor() && this.IsFollowed()) {
       await GameManager.instance.MainMenu();
@@ -155,7 +191,20 @@ internal abstract class ModTestScenario : TestScenario {
       ModTestScenario.MostLoadEndFrames
     );
 
+    await this.ReadWaterSurface();
     await this.WaitFrames(ModTestScenario.SettleFrames);
+  }
+
+  /// <summary>
+  /// Waits until a condition holds, as <see cref="WaitUntil"/>, and throws when it did not within
+  /// the frames given, naming what it waited for.
+  /// </summary>
+  protected async Task WaitFor(Func<bool> condition, int mostFrames, string what) {
+    await this.WaitUntil(condition, mostFrames);
+
+    if (!condition()) {
+      throw new TestScenarioException($"Waited {mostFrames} frames for {what}.");
+    }
   }
 
   /// <summary>
@@ -243,6 +292,41 @@ internal abstract class ModTestScenario : TestScenario {
       : Task.FromException(
         new TestScenarioException($"{this.FailedChecks} checks failed, see the lines above.")
       );
+
+  /// <summary>
+  /// Reads the whole of the loaded map's highest water surface, which the camera's height follows:
+  /// the game reads it one tile at a time, and skips its full readbacks of a new map while another
+  /// is on its way, so that after a load the camera can follow the last city's surface for seconds,
+  /// then rise or sink by metres in a frame, mid-test.
+  /// </summary>
+  private async Task ReadWaterSurface() {
+    var water = this.World.GetExistingSystemManaged<WaterSystem>();
+
+    // The game requests the new map's readbacks in the frame it records the steps that compute the
+    // surface, and runs those steps after: a readback forced before the last one copies a surface
+    // the game is about to compute again.
+    await this.WaitFor(
+      () => !water.IsNewMap,
+      ModTestScenario.MostNewMapFrames,
+      "the water to compute the new map's surface"
+    );
+
+    await this.WaitFrames(1);
+
+    await this.WaitFor(
+      () => !water.IsReadingMaxHeights,
+      ModTestScenario.MostReadbackFrames,
+      "the game's readback of the water's surface to land"
+    );
+
+    water.ReadAllMaxHeights();
+
+    await this.WaitFor(
+      () => !water.IsReadingMaxHeights,
+      ModTestScenario.MostReadbackFrames,
+      "the readback of the whole water surface to land"
+    );
+  }
 
   /// <summary>
   /// Whether the run goes on to another scenario after this one: the runner runs, in the order of
